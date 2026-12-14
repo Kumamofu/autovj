@@ -285,3 +285,214 @@ class Kaleido(Scene):
 
 
 SCENES = [SpectrumBars, Oscilloscope, PulseRings, Kaleido]
+
+# ================================================================ shader scenes
+# Fullscreen-fragment "natural world" looks built on fBm domain warping:
+# infinite, never-looping procedural motion. Audio drives flow speed, glow,
+# hue and beat flashes through shared uniforms.
+
+VERT_FULL = """
+#version 330
+out vec2 v_uv;
+void main() {
+    vec2 p[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+    vec2 q = p[gl_VertexID];
+    gl_Position = vec4(q, 0.0, 1.0);
+    v_uv = (q + 1.0) * 0.5;
+}
+"""
+
+FRAG_HEAD = """
+#version 330
+in vec2 v_uv;
+out vec4 frag_color;
+uniform float u_time, u_aspect, u_energy, u_bass, u_high, u_centroid, u_pulse, u_hue, u_sat;
+
+float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i), b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p) {
+    float s = 0.0, a = 0.5;
+    mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+    for (int i = 0; i < 6; i++) { s += a * noise(p); p = m * p; a *= 0.5; }
+    return s;
+}
+vec3 hsv2rgb(vec3 c) {
+    vec3 rgb = clamp(abs(mod(c.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+    return c.z * mix(vec3(1.0), rgb, c.y);
+}
+"""
+
+
+class ShaderScene(Scene):
+    """Base: fullscreen triangle, shared audio uniforms."""
+
+    frag_src = FRAG_HEAD + "void main(){ frag_color = vec4(1.0,0.0,1.0,1.0); }"
+    name = "shader"
+
+    def __init__(self, ctx, w, h):  # noqa: ANN001
+        super().__init__(ctx, w, h)
+        self._prog = ctx.program(vertex_shader=VERT_FULL, fragment_shader=self.frag_src)
+        self._vao = ctx.vertex_array(self._prog, [])
+        self._u = {}
+        for k in ("u_time", "u_aspect", "u_energy", "u_bass", "u_high", "u_centroid", "u_pulse", "u_hue", "u_sat"):
+            try:  # compilers strip uniforms a given shader doesn't reference
+                self._u[k] = self._prog[k]
+            except KeyError:
+                pass
+
+    def render(self, f, b, t, dt, palette):  # noqa: E741
+        vals = {
+            "u_time": t,
+            "u_aspect": self.width / max(self.height, 1),
+            "u_energy": float(f.rms),
+            "u_bass": float(f.bands[0]),
+            "u_high": float(f.bands[2]),
+            "u_centroid": float(f.centroid),
+            "u_pulse": float(b.pulse),
+            "u_hue": palette[2],
+            "u_sat": palette[1],
+        }
+        for k, v in vals.items():
+            u = self._u.get(k)
+            if u is not None:
+                u.value = v
+        self._vao.render(mgl.TRIANGLES, 3)
+
+
+FRAG_AURORA = (
+    FRAG_HEAD
+    + """
+float star_field(vec2 uv) {
+    vec2 g = floor(uv * 320.0);
+    float h = hash(g);
+    if (h < 0.996) return 0.0;
+    return (0.4 + 0.6 * sin(u_time * (2.0 + h * 6.0) + h * 40.0)) * (0.3 + 0.9 * u_high);
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time * (0.5 + 1.3 * u_bass + 0.5 * u_pulse);
+    vec2 q = uv * vec2(2.2, 1.5);
+    float w = fbm(q * 0.7 + vec2(t * 0.03, -t * 0.02));
+    float aur = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float y = q.y + 0.30 + 0.22 * fi
+                + 0.30 * fbm(q * 1.25 + vec2(0.0, t * 0.08) + w * 1.4 + fi * 3.7);
+        float band = exp(-y * y * (9.0 - 2.0 * fi));
+        float curtain = fbm(vec2(q.x * (2.6 + fi) + t * (0.3 + 0.2 * fi), y * 2.2 - t * 0.15));
+        aur += band * (0.25 + 1.0 * curtain);
+    }
+    vec3 sky = mix(vec3(0.005, 0.008, 0.03), vec3(0.02, 0.0, 0.06), v_uv.y);
+    vec3 tint = hsv2rgb(vec3(0.25 + 0.18 * u_centroid + 0.10 * w, max(u_sat, 0.5), 1.0));
+    vec3 col = sky + aur * tint * (0.35 + 0.55 * u_energy + 0.6 * u_pulse);
+    col += star_field(v_uv) * vec3(0.9, 0.95, 1.0);
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_CAUSTICS = (
+    FRAG_HEAD
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time * (0.35 + 0.9 * u_energy + 0.8 * u_bass);
+    vec2 p = uv * (2.6 + 0.9 * u_pulse);
+    float c = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i) + 1.0;
+        vec2 r = p * fi * 1.55;
+        r += vec2(t * (0.5 + 0.2 * fi), sin(t * 0.4 + fi) * (0.5 + u_bass));
+        float n = fbm(r + vec2(fbm(r + vec2(1.7, t * 0.2)), fbm(r - vec2(3.1, t * 0.15))));
+        float k = clamp(1.0 - abs(n - 0.5) * 2.8, 0.0, 1.0);
+        c += pow(k, 10.0) / fi;
+    }
+    vec3 deep = mix(vec3(0.0, 0.02, 0.07), vec3(0.0, 0.09, 0.15), v_uv.y);
+    vec3 glow = hsv2rgb(vec3(0.48 + 0.12 * u_centroid, min(u_sat + 0.2, 0.75), 1.0));
+    vec3 col = deep + c * (0.5 + 1.2 * u_energy) * glow;
+    col += u_pulse * 0.12 * glow;
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_CLOUDS = (
+    FRAG_HEAD
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time * (0.25 + 0.8 * u_energy);
+    vec2 p = vec2(uv.x * 1.5 + t * 0.03, uv.y * 1.1 - t * 0.012);
+    float d = fbm(p * 1.4 + vec2(fbm(p * 2.1 + t * 0.02), fbm(p * 1.8 - t * 0.015)) * 1.4);
+    float clouds = smoothstep(0.32, 0.72 - 0.12 * u_bass, d * (0.95 + 0.25 * u_bass));
+    vec2 sunp = vec2(-0.45 + 0.9 * u_centroid, 0.42);
+    float sd = length((uv - sunp) * vec2(0.8, 1.2));
+    float sun = exp(-sd * 3.2) * (0.5 + 0.5 * u_energy);
+    vec3 sun_col = hsv2rgb(vec3(0.10, 0.55, 1.0));  // sun stays warm
+    vec3 sky = mix(vec3(0.02, 0.05, 0.12), vec3(0.10, 0.16, 0.30), pow(v_uv.y, 0.8));
+    sky += sun * sun_col * 0.9;
+    vec3 cloud_col = mix(vec3(0.25, 0.27, 0.32), vec3(0.85, 0.82, 0.78), v_uv.y)
+                   + sun * sun_col * 0.6;
+    vec3 col = mix(sky, cloud_col, clouds);
+    col += u_pulse * 0.10 * sun_col;
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_LAVA = (
+    FRAG_HEAD
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time * (0.10 + 0.5 * u_bass + 0.4 * u_pulse);
+    vec2 p = uv * (1.7 + 0.5 * u_pulse);
+    float w1 = fbm(p * 1.1 + vec2(t * 0.20, -t * 0.10));
+    float w2 = fbm(p * 1.4 + vec2(-t * 0.14, t * 0.18));
+    float n = fbm(p + vec2(w1, w2) * 1.9 - vec2(0.0, t * 0.10));
+    float crust = smoothstep(0.40, 0.60, n);
+    float hot = pow(1.0 - crust, 3.0);
+    float shimmer = 0.7 + 0.6 * fbm(p * 4.0 - t);
+    vec3 col = mix(hsv2rgb(vec3(0.02 + 0.03 * n, 0.9, 0.40 * shimmer + 0.5 * u_energy)),
+                   vec3(0.02, 0.01, 0.01), crust);
+    col += hot * hsv2rgb(vec3(0.03, 0.95, 1.0)) * (0.6 + 1.4 * u_energy + 1.6 * u_pulse);
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+class Aurora(ShaderScene):
+    name = "aurora"
+    frag_src = FRAG_AURORA
+
+
+class OceanCaustics(ShaderScene):
+    name = "caustics"
+    frag_src = FRAG_CAUSTICS
+
+
+class Cloudscape(ShaderScene):
+    name = "clouds"
+    frag_src = FRAG_CLOUDS
+
+
+class MoltenLava(ShaderScene):
+    name = "lava"
+    frag_src = FRAG_LAVA
+
+
+SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava]

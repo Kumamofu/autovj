@@ -1,6 +1,6 @@
 [project]
 name = "autovj"
-version = "0.1.0"
+version = "0.2.0"
 description = "Audio-reactive auto-VJ prototype: pick an input device, watch shapes and colors follow the music."
 readme = "README.md"
 license = { text = "MIT" }
