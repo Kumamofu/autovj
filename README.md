@@ -7,6 +7,11 @@ or a system-audio loopback and it just VJs.
 
 ![screenshot](docs/screenshot.png)
 
+Animated previews (offline-rendered from the built-in synth):
+
+![bars](docs/gifs/bars_neon.gif) ![scope](docs/gifs/scope_ice.gif)
+![rings](docs/gifs/rings_fire.gif) ![kaleido](docs/gifs/kaleido_mono.gif)
+
 ## What it does
 
 - **Device selection** — enumerate and capture from any input device
@@ -90,6 +95,7 @@ Adding a look = one `Scene` subclass in `src/autovj/scenes.py` added to
 
 ```bash
 python -m autovj --demo --selftest 400 --out out/   # exits non-zero on failure
+python tools/make_gifs.py                           # animated GIF previews (needs imageio)
 ```
 
 The self-test drives 400 synth blocks through the real pipeline and
