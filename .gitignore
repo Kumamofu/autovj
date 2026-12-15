@@ -8,3 +8,7 @@ build/
 dist/
 .DS_Store
 .pytest_cache/
+
+dist/
+build/
+*.spec

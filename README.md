@@ -26,6 +26,13 @@ or a system-audio loopback and it just VJs.
 - **Headless self-test with automatic breakage checks** — runs the whole
   pipeline offline against a built-in synthetic 128 BPM groove, captures every
   scene, and fails on black/flat/blown-out frames — no eyeballing required.
+- **Desktop GUI (v1.3)** — double-click `autovj.app`, pick source/prompt/NDI,
+  press 再生. No commands required; the exact CLI command is always shown and
+  copyable, so the GUI doubles as a manual. Build it with `pyinstaller
+  --windowed --name autovj --collect-all sounddevice --collect-all moderngl
+  --collect-all glfw --collect-all NDIlib gui_entry.py` (or just run
+  `autovj-gui` from the venv). Note: the freshly bundled app may ask the
+  macOS firewall once before NDI discovery works — click 許可.
 
 ## Requirements
 
