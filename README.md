@@ -64,6 +64,30 @@ Hotkeys: `Space` next scene · `C` next palette · `F` fullscreen · `Q`/`Esc` q
   roadmap (see below).
 - **Linux**: PulseAudio/PipeWire `pavucontrol` monitor source.
 
+## Prompt VJ (v1.0) — describe it or name the song, the show designs itself
+
+Instead of hand-picking scenes, feed the system a **mood prompt** or a **song
+title** and it composes a `StyleSpec` (scene order, palette, motion speed,
+switch cadence, strobe intensity):
+
+```bash
+autovj --prompt "深夜ネオン街 雨" --demo          # offline bilingual mood engine
+autovj --song "BUMP OF CHICKEN Heroine" --demo   # local LLM infers the song's world
+autovj --show-style --llm ollama --prompt "雨上がり 朝 リセット"   # preview only
+autovj --style-file my-show.json --demo          # hand-tuned / versioned styles
+```
+
+Two-layer composer, always degrades gracefully:
+1. **LLM** (`--llm ollama|openai`) — asks for structured JSON: e.g. `Heroine`
+   → *aurora, clouds, kaleido, rings · "dreamy hopeful ballad"*.
+   - Ollama: `AUTOVJ_OLLAMA_URL` (default localhost:11434), `AUTOVJ_OLLAMA_MODEL` (default `gpt-oss:20b`)
+   - Any OpenAI-compatible endpoint: `AUTOVJ_LLM_BASE_URL/_API_KEY/_MODEL`
+2. **Mood engine** (`moods.py`) — offline JP/EN keyword scoring, used whenever
+   the LLM is off/unreachable or returns junk. No network required for a full show.
+
+Generated styles are plain JSON (`--style-file`), so a night's look is
+diffable, reproducible and git-versionable.
+
 ## Architecture
 
 ```
