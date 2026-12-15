@@ -9,6 +9,7 @@ import glfw
 import moderngl as mgl
 
 from .audio import AudioEngine
+from .compositor import Crossfade, OffscreenPair
 from .scenes import PALETTES, SCENES, Scene
 from .style import StyleSpec
 
@@ -25,6 +26,7 @@ class VJApp:
         style: StyleSpec | None = None,
         ndi_name: str | None = None,
         ndi_fps: int = 60,
+        fade: float = 0.6,
     ):
         self.style = style or StyleSpec()
         self.engine = engine
@@ -34,6 +36,10 @@ class VJApp:
         self.no_blank = no_blank
         self.ndi_name = ndi_name
         self.ndi_fps = ndi_fps
+        self.fade = fade
+        self._fade_prev: Optional[Scene] = None
+        self._fade_left = 0.0
+        self._fade_req = False
         self.running = True
         self._order = list(range(len(SCENES)))
         self._scene_idx = 0
@@ -85,6 +91,10 @@ class VJApp:
                 void main(){ frag_color = vec4(1.0, 1.0, 1.0, u_alpha); }""",
         )
         self._strobe_vao = self._ctx.vertex_array(self._strobe_prg, [])
+        self._xfade = Crossfade(self._ctx)
+        self._offscreens = OffscreenPair(self._ctx)
+        # cache the window's default FBO before anything else is bound
+        self._default_fb = self._ctx.detect_framebuffer()
 
     def _create(self, mode):  # noqa: ANN001, ANN202
         hints = [
@@ -118,8 +128,7 @@ class VJApp:
         if key in (glfw.KEY_Q, glfw.KEY_ESCAPE):
             self.running = False
         elif key == glfw.KEY_SPACE:
-            self._scene_idx = (self._scene_idx + 1) % max(len(self._scenes), 1)
-            self._last_switch = self.engine.beat_count
+            self._fade_req = True  # crossfade to next scene in the render loop
         elif key == glfw.KEY_C:
             self._palette_idx = (self._palette_idx + 1) % len(PALETTES)
         elif key == glfw.KEY_F:
@@ -134,6 +143,35 @@ class VJApp:
             mode = glfw.get_video_mode(monitor)
             w, h = mode.resolution
             glfw.set_window_monitor(self.window, monitor, 0, 0, int(w), int(h), mode.refresh_rate)
+
+    def _render_fade(self, ctx, scene, f, b, ts, dt, palette, w, h) -> None:  # noqa: ANN001, ANN003
+        """Render the outgoing+incoming scenes to offscreen targets and
+        composite them with an eased mix (smooth crossfade)."""
+        prev = self._fade_prev
+        assert prev is not None
+        if (w, h) != (prev.width, prev.height):
+            prev.resize(w, h)
+        fbA, fbB = self._offscreens.ensure(w, h)
+        # NOTE: moderngl on Metal silently no-ops `ctx.framebuffer = fb` —
+        # always bind with fb.use().
+        fbA.use()
+        ctx.viewport = (0, 0, w, h)
+        ctx.clear(0.01, 0.01, 0.02, 1.0)
+        prev.render(f, b, ts, dt, palette)
+        fbB.use()
+        ctx.viewport = (0, 0, w, h)
+        ctx.clear(0.01, 0.01, 0.02, 1.0)
+        scene.render(f, b, ts, dt, palette)
+        self._default_fb.use()
+        ctx.viewport = (0, 0, w, h)
+        ctx.disable(mgl.BLEND)
+        alpha = 1.0 - max(self._fade_left, 0.0) / max(self.fade, 1e-6)
+        self._xfade.mix(fbA.color_attachments[0], fbB.color_attachments[0], alpha)
+        ctx.enable(mgl.BLEND)
+        ctx.blend_func = (mgl.SRC_ALPHA, mgl.ONE)
+        self._fade_left -= dt
+        if self._fade_left <= 0:
+            self._fade_prev = None
 
     # ---- main loop ----------------------------------------------------
     def run(self) -> None:
@@ -170,21 +208,43 @@ class VJApp:
 
             f, b = self.engine.snapshot()
 
-            # auto scene switch on beat cadence
             n_scenes = len(self._scenes)
-            if self.auto_scene_beats and b.beats_since_scene - self._last_switch >= self.auto_scene_beats:
-                self._scene_idx = (self._scene_idx + 1) % n_scenes
+            # scene switch request (Space or beat cadence) -> start crossfade
+            if self.auto_scene_beats and n_scenes and \
+                    b.beats_since_scene - self._last_switch >= self.auto_scene_beats:
                 self._last_switch = b.beats_since_scene
+                self._fade_req = True
+            if self._fade_req and n_scenes:
+                self._fade_req = False
+                if self.fade > 0:
+                    self._fade_prev = self._scenes[self._scene_idx % n_scenes]
+                    self._fade_left = self.fade
+                self._scene_idx = (self._scene_idx + 1) % n_scenes
+                self._last_switch = self.engine.beat_count
 
             w, h = self._framebuffer_size()
             ctx.viewport = (0, 0, w, h)
-            ctx.clear(0.01, 0.01, 0.02, 1.0)
-            scene = self._scenes[self._scene_idx % n_scenes]
+            scene = self._scenes[self._scene_idx % n_scenes] if n_scenes else None
+            if scene is None:
+                break
             if (w, h) != (scene.width, scene.height):
                 scene.resize(w, h)
             ts = now * self.style.speed
             palette = self.style.palette(PALETTES[self._palette_idx])
-            scene.render(f, b, ts, dt, palette)
+
+            if self._fade_prev is not None:
+                try:
+                    self._render_fade(ctx, scene, f, b, ts, dt, palette, w, h)
+                except Exception as exc:  # a broken fade must never kill the show
+                    print(f"[autovj] crossfade disabled: {exc}")
+                    self._fade_prev = None
+                    self.fade = 0.0
+                    ctx.viewport = (0, 0, w, h)
+                    ctx.clear(0.01, 0.01, 0.02, 1.0)
+                    scene.render(f, b, ts, dt, palette)
+            else:
+                ctx.clear(0.01, 0.01, 0.02, 1.0)
+                scene.render(f, b, ts, dt, palette)
             if self.style.strobe > 0 and b.pulse > 0.05:
                 self._strobe_prg["u_alpha"].value = self.style.strobe * b.pulse * b.pulse
                 self._strobe_vao.render(mgl.TRIANGLES, 3)

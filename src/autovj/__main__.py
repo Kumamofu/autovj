@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--scene-cadence", type=int, default=8, help="auto scene switch every N beats (0=off)")
+    ap.add_argument("--fade", type=float, default=0.6, metavar="SEC",
+                    help="crossfade duration between scene switches (0 = hard cut)")
     ap.add_argument("--ndi", metavar="NAME", nargs="?", const="autovj", default=None,
                     help="broadcast frames over NDI (default name: autovj); needs autovj[ndi]")
     ap.add_argument("--ndi-fps", type=int, default=60, help="NDI send rate (default 60)")
@@ -132,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         style=style,
         ndi_name=args.ndi,
         ndi_fps=args.ndi_fps,
+        fade=args.fade,
     )
     print("[autovj] space=next scene  c=palette  f=fullscreen  q/esc=quit")
     app.run()

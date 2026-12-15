@@ -54,7 +54,9 @@ autovj --ndi                     # also broadcast frames over NDI (see below)
 autovj --demo --selftest 400 --out out/   # headless render + beat-detection check
 ```
 
-Hotkeys: `Space` next scene · `C` next palette · `F` fullscreen · `Q`/`Esc` quit.
+Hotkeys: `Space` crossfade to next scene · `C` next palette · `F` fullscreen · `Q`/`Esc` quit.
+Scene switches (manual or beat-driven) crossfade over `--fade` seconds (default 0.6;
+`--fade 0` restores hard cuts).
 
 ### NDI output — the clean OBS integration (v1.1)
 
