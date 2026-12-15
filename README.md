@@ -48,11 +48,27 @@ autovj --list                    # list input devices
 autovj                           # capture from the default input device
 autovj --device 3                # capture from device index 3
 autovj --demo                    # built-in synth groove, no hardware needed
+autovj --file song.mp3           # react to an audio file (loops seamlessly)
 autovj --fullscreen --scene-cadence 4
+autovj --ndi                     # also broadcast frames over NDI (see below)
 autovj --demo --selftest 400 --out out/   # headless render + beat-detection check
 ```
 
 Hotkeys: `Space` next scene · `C` next palette · `F` fullscreen · `Q`/`Esc` quit.
+
+### NDI output — the clean OBS integration (v1.1)
+
+```bash
+uv pip install -e ".[ndi]"     # ndi-python ships arm64 mac wheels
+autovj --demo --ndi             # broadcasts as "autovj"
+autovj --ndi "club visuals"     # custom source name
+autovj --ndi-probe              # 2 s test pattern + self-check of discovery/transport
+```
+
+In OBS (with the free [NDI plugin](https://obsproject.com/obs-ndi)) add an
+**NDI Screen Capture Source** and pick `AUTOVJ (YOUR-HOST)`. Frames go out as
+raw RGBA at native resolution — no window capture, no BlackHole, no
+colorspace round-trip. Tune the send rate with `--ndi-fps` (default 60).
 
 ### Feeding it system audio (so it reacts to your playback)
 
@@ -105,11 +121,12 @@ Adding a look = one `Scene` subclass in `src/autovj/scenes.py` added to
 
 ## Roadmap
 
+- [x] Audio file input (`--file song.mp3`) — looping, realtime-paced
+- [x] NDI output for LED walls and OBS (`--ndi`, `--ndi-probe`)
 - [ ] Native loopback input (WASAPI loopback / ScreenCaptureKit / Pulse monitor)
 - [ ] MIDI clock / Ableton Link sync out (drive lights and other VJs)
 - [ ] Scene parameter mapping editor (drag a feature → a uniform)
-- [ ] Spout / SyNDi / NDI output for LED walls and OBS
-- [ ] Audio file / stream input (`--file song.mp3`)
+- [ ] Spout / SyNDi output for LED walls
 - [ ] Per-scene motion presets + palette automation curves
 - [ ] Web remote (phone as a scene/palette controller over websocket)
 

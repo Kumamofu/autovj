@@ -62,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--scene-cadence", type=int, default=8, help="auto scene switch every N beats (0=off)")
+    ap.add_argument("--ndi", metavar="NAME", nargs="?", const="autovj", default=None,
+                    help="broadcast frames over NDI (default name: autovj); needs autovj[ndi]")
+    ap.add_argument("--ndi-fps", type=int, default=60, help="NDI send rate (default 60)")
+    ap.add_argument("--ndi-probe", action="store_true", help="send a 2s test pattern and verify NDI loopback")
     ap.add_argument("--selftest", type=int, default=0, metavar="BLOCKS", help="offline render N blocks and exit")
     ap.add_argument("--out", default="out", help="directory for selftest frames")
     ap.add_argument("--prompt", help='mood keywords, e.g. --prompt "深夜ネオン街 雨"')
@@ -84,6 +88,11 @@ def main(argv: list[str] | None = None) -> int:
             star = "*" if d["is_default"] else " "
             print(f"{star} [{d['index']:2d}] {d['name']}  ({d['rate']:.0f} Hz, {d['hostapi']})")
         return 0
+
+    if args.ndi_probe:
+        from .ndiout import probe
+
+        return 0 if probe() else 1
 
     style = resolve_style(args)
     if args.show_style:
@@ -121,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
         fullscreen=args.fullscreen,
         auto_scene_beats=args.scene_cadence,
         style=style,
+        ndi_name=args.ndi,
+        ndi_fps=args.ndi_fps,
     )
     print("[autovj] space=next scene  c=palette  f=fullscreen  q/esc=quit")
     app.run()

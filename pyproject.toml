@@ -9,9 +9,13 @@ authors = [{ name = "Naoya / autovj contributors" }]
 dependencies = [
   "numpy>=1.24",
   "sounddevice>=0.4.6",
+  "soundfile>=0.12",
   "moderngl>=5.10",
   "glfw>=2.6",
 ]
+
+[project.optional-dependencies]
+ndi = ["ndi-python>=6.3"]
 
 [project.scripts]
 autovj = "autovj.__main__:main"

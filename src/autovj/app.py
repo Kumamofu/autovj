@@ -23,6 +23,8 @@ class VJApp:
         auto_scene_beats: int = 8,
         no_blank: bool = True,
         style: StyleSpec | None = None,
+        ndi_name: str | None = None,
+        ndi_fps: int = 60,
     ):
         self.style = style or StyleSpec()
         self.engine = engine
@@ -30,6 +32,8 @@ class VJApp:
         self.fullscreen = fullscreen
         self.auto_scene_beats = self.style.cadence if style else auto_scene_beats
         self.no_blank = no_blank
+        self.ndi_name = ndi_name
+        self.ndi_fps = ndi_fps
         self.running = True
         self._order = list(range(len(SCENES)))
         self._scene_idx = 0
@@ -144,6 +148,17 @@ class VJApp:
         except Exception as exc:  # audio device failed -> keep window, show why
             print(f"[autovj] audio start failed: {exc}")
 
+        self._ndi = None
+        if self.ndi_name:
+            try:
+                from .ndiout import NdiSender
+
+                self._ndi = NdiSender(name=self.ndi_name, fps=self.ndi_fps)
+                print(f"[ndi] broadcasting as \"{self.ndi_name}\" — add an NDI source in OBS")
+            except Exception as exc:
+                print(f"[ndi] output disabled: {exc}")
+        ndi_clock = 0.0
+
         prev = glfw.get_time()
         frames = 0
         fps_clock = prev
@@ -174,6 +189,15 @@ class VJApp:
                 self._strobe_prg["u_alpha"].value = self.style.strobe * b.pulse * b.pulse
                 self._strobe_vao.render(mgl.TRIANGLES, 3)
 
+            if self._ndi is not None and now - ndi_clock >= 1.0 / max(self.ndi_fps, 1):
+                try:
+                    self._ndi.send_rgba(w, h, ctx.read())
+                    ndi_clock = now
+                except Exception as exc:  # never let streaming kill the show
+                    print(f"[ndi] send failed, output disabled: {exc}")
+                    self._ndi.close()
+                    self._ndi = None
+
             glfw.swap_buffers(self.window)
 
             frames += 1
@@ -188,4 +212,6 @@ class VJApp:
                 )
 
         self.engine.stop()
+        if self._ndi is not None:
+            self._ndi.close()
         glfw.terminate()
