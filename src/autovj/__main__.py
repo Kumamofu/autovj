@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--device", type=int, default=None, help="input device index")
     ap.add_argument("--blocksize", type=int, default=1024)
     ap.add_argument("--demo", action="store_true", help="use built-in synth instead of a device")
+    ap.add_argument("--file", metavar="PATH", help="analyze an audio file (wav/flac/ogg/mp3), looping")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
@@ -94,10 +95,17 @@ def main(argv: list[str] | None = None) -> int:
         return run_selftest(args.selftest, args.out, args.width, args.height, style)
 
     from .app import VJApp
-    from .audio import MicSource, make_demo_engine
+    from .audio import FileSource, MicSource, make_demo_engine
 
     if args.demo:
         engine, _ = make_demo_engine(blocksize=args.blocksize)
+    elif args.file:
+        try:
+            engine = FileSource(args.file, args.blocksize)
+        except Exception as exc:
+            print(f"[autovj] could not decode {args.file!r}: {exc}")
+            return 2
+        print(f"[autovj] playing {args.file} (looping)")
     else:
         try:
             engine = MicSource(args.device, args.blocksize)

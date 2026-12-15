@@ -144,6 +144,57 @@ class MicSource(AudioEngine):
         return self._device_name
 
 
+class FileSource(AudioEngine):
+    """Decode an audio file once, then stream it to the pipeline in
+    realtime (looping). Works with anything libsndfile reads: wav, flac,
+    ogg, and (with recent builds) mp3/m4a.
+    """
+
+    def __init__(self, path: str, blocksize: int = 1024):
+        import soundfile as sf
+
+        data, sr = sf.read(path, dtype="float32", always_2d=True)
+        super().__init__(sr, blocksize)
+        mono = np.ascontiguousarray(data.mean(axis=1))
+        if len(mono) < blocksize:  # pathological tiny file
+            mono = np.pad(mono, (0, blocksize - len(mono)))
+        self._data = mono
+        self._pos = 0
+        self.path = path
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def _next_block(self) -> np.ndarray:
+        n = self.blocksize
+        end = self._pos + n
+        if end < len(self._data):
+            block = self._data[self._pos:end]
+            self._pos = end
+        else:  # wrap around seamlessly
+            head = len(self._data) - self._pos
+            block = np.concatenate((self._data[self._pos:], self._data[:n - head]))
+            self._pos = n - head
+        return block
+
+    def start(self) -> None:
+        def _loop() -> None:
+            import time
+
+            pace = self.blocksize / self.samplerate
+            while not self._stop.is_set():
+                t0 = time.perf_counter()
+                self.push(self._next_block())
+                time.sleep(max(0.0, pace - (time.perf_counter() - t0)))
+
+        self._thread = threading.Thread(target=_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+
+
 class SynthSource:
     """Deterministic electronic groove for demos and self-tests.
 
