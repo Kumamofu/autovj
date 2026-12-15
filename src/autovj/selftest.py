@@ -46,7 +46,8 @@ def _sanity(name: str, data: bytes) -> bool:
     return True
 
 
-def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360) -> int:  # noqa: C901
+def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360,
+                 style=None) -> int:  # noqa: C901
     os.makedirs(out_dir, exist_ok=True)
     sr, bs = 44100, 1024
     engine = AudioEngine(sr, bs)
@@ -57,9 +58,14 @@ def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360)
     fbo = ctx.framebuffer(color_attachments=[color])
     fbo.use()
     ctx.enable(mgl.BLEND)
-    ctx.blend_func = (mgl.SRC_ALPHA, mgl.ONE)  # additive glow
+    ctx.blend_func = (mgl.SRC_ALPHA, mgl.ONE)
 
-    scenes = [SC(ctx, width, height) for SC in SCENES]
+    if style is not None:
+        classes = style.scene_classes()
+        print(f"[selftest] style: {style.summary()}")
+    else:
+        classes = SCENES
+    scenes = [SC(ctx, width, height) for SC in classes]
     print(f"[selftest] context: {ctx.info['GL_RENDERER']} / GL {ctx.info['GL_VERSION'][:12]}")
 
     shot_blocks = [int(blocks * f) for f in (0.35, 0.55, 0.75, 0.97)]

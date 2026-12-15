@@ -16,6 +16,41 @@ import os
 import sys
 
 
+def resolve_style(args) -> "StyleSpec | None":
+    """--style-file > LLM (--llm ollama/openai/song) > mood engine > None(default)."""
+    from .style import StyleSpec
+
+    if args.style_file:
+        import json
+
+        with open(args.style_file, encoding="utf-8") as fh:
+            spec = StyleSpec.from_json(json.load(fh), source="file")
+        print(spec.summary())
+        return spec
+
+    prompt = args.prompt or (f"song: {args.song}" if args.song else None)
+    if not prompt:
+        return None
+
+    if args.llm != "off":
+        from .llm import compose
+
+        provider = "song" if (args.llm == "ollama" and args.song) else args.llm
+        spec = compose(prompt if not args.song else args.song, provider=provider, model=args.llm_model)
+        if spec:
+            print(spec.summary())
+            return spec
+
+    from .moods import style_from_moods
+
+    spec = style_from_moods(prompt)
+    if spec:
+        print(spec.summary())
+        return spec
+    print(f"[style] no mood matched {prompt!r}; using default")
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="autovj", description=__doc__)
     ap.add_argument("--list", action="store_true", help="list input devices and exit")
@@ -28,6 +63,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scene-cadence", type=int, default=8, help="auto scene switch every N beats (0=off)")
     ap.add_argument("--selftest", type=int, default=0, metavar="BLOCKS", help="offline render N blocks and exit")
     ap.add_argument("--out", default="out", help="directory for selftest frames")
+    ap.add_argument("--prompt", help='mood keywords, e.g. --prompt "深夜ネオン街 雨"')
+    ap.add_argument("--song", help='song title/artist; LLM infers the world, mood engine falls back')
+    ap.add_argument("--style-file", help="load a StyleSpec JSON instead of generating one")
+    ap.add_argument("--show-style", action="store_true", help="print the resolved style and exit")
+    ap.add_argument("--llm", choices=["ollama", "openai", "off"], default="ollama",
+                    help="style composer backend (default ollama; falls back to mood engine)")
+    ap.add_argument("--llm-model", default=None, help="override LLM model name")
     args = ap.parse_args(argv)
 
     if args.list:
@@ -42,10 +84,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{star} [{d['index']:2d}] {d['name']}  ({d['rate']:.0f} Hz, {d['hostapi']})")
         return 0
 
+    style = resolve_style(args)
+    if args.show_style:
+        return 0
+
     if args.selftest > 0:
         from .selftest import run_selftest
 
-        return run_selftest(args.selftest, args.out, args.width, args.height)
+        return run_selftest(args.selftest, args.out, args.width, args.height, style)
 
     from .app import VJApp
     from .audio import MicSource, make_demo_engine
@@ -66,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         height=args.height,
         fullscreen=args.fullscreen,
         auto_scene_beats=args.scene_cadence,
+        style=style,
     )
     print("[autovj] space=next scene  c=palette  f=fullscreen  q/esc=quit")
     app.run()

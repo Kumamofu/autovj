@@ -10,6 +10,7 @@ import moderngl as mgl
 
 from .audio import AudioEngine
 from .scenes import PALETTES, SCENES, Scene
+from .style import StyleSpec
 
 
 class VJApp:
@@ -21,19 +22,23 @@ class VJApp:
         fullscreen: bool = False,
         auto_scene_beats: int = 8,
         no_blank: bool = True,
+        style: StyleSpec | None = None,
     ):
+        self.style = style or StyleSpec()
         self.engine = engine
         self.width, self.height = width, height
         self.fullscreen = fullscreen
-        self.auto_scene_beats = auto_scene_beats
+        self.auto_scene_beats = self.style.cadence if style else auto_scene_beats
         self.no_blank = no_blank
         self.running = True
+        self._order = list(range(len(SCENES)))
         self._scene_idx = 0
         self._palette_idx = 0
         self._scenes: list[Scene] = []
         self._last_switch = 0
         self._fps = 0.0
         self._ctx: Optional[mgl.Context] = None
+        self._strobe_prg = None
 
     # ---- setup --------------------------------------------------------
     def _init_window(self) -> None:
@@ -60,7 +65,22 @@ class VJApp:
         self._ctx.info  # force context check
         self._scenes = [SC(  # noqa: N806
             self._ctx, *self._framebuffer_size()
-        ) for SC in SCENES]
+        ) for SC in self.style.scene_classes()]
+        # strobe overlay (beat flash), reused every frame
+        self._strobe_prg = self._ctx.program(
+            vertex_shader="""
+                #version 330
+                void main(){
+                    vec2 p[3] = vec2[3](vec2(-1.,-1.), vec2(3.,-1.), vec2(-1.,3.));
+                    gl_Position = vec4(p[gl_VertexID], 0.0, 1.0);
+                }""",
+            fragment_shader="""
+                #version 330
+                uniform float u_alpha;
+                out vec4 frag_color;
+                void main(){ frag_color = vec4(1.0, 1.0, 1.0, u_alpha); }""",
+        )
+        self._strobe_vao = self._ctx.vertex_array(self._strobe_prg, [])
 
     def _create(self, mode):  # noqa: ANN001, ANN202
         hints = [
@@ -94,7 +114,7 @@ class VJApp:
         if key in (glfw.KEY_Q, glfw.KEY_ESCAPE):
             self.running = False
         elif key == glfw.KEY_SPACE:
-            self._scene_idx = (self._scene_idx + 1) % len(SCENES)
+            self._scene_idx = (self._scene_idx + 1) % max(len(self._scenes), 1)
             self._last_switch = self.engine.beat_count
         elif key == glfw.KEY_C:
             self._palette_idx = (self._palette_idx + 1) % len(PALETTES)
@@ -136,17 +156,23 @@ class VJApp:
             f, b = self.engine.snapshot()
 
             # auto scene switch on beat cadence
+            n_scenes = len(self._scenes)
             if self.auto_scene_beats and b.beats_since_scene - self._last_switch >= self.auto_scene_beats:
-                self._scene_idx = (self._scene_idx + 1) % len(SCENES)
+                self._scene_idx = (self._scene_idx + 1) % n_scenes
                 self._last_switch = b.beats_since_scene
 
             w, h = self._framebuffer_size()
             ctx.viewport = (0, 0, w, h)
             ctx.clear(0.01, 0.01, 0.02, 1.0)
-            scene = self._scenes[self._scene_idx]
+            scene = self._scenes[self._scene_idx % n_scenes]
             if (w, h) != (scene.width, scene.height):
                 scene.resize(w, h)
-            scene.render(f, b, now, dt, PALETTES[self._palette_idx])
+            ts = now * self.style.speed
+            palette = self.style.palette(PALETTES[self._palette_idx])
+            scene.render(f, b, ts, dt, palette)
+            if self.style.strobe > 0 and b.pulse > 0.05:
+                self._strobe_prg["u_alpha"].value = self.style.strobe * b.pulse * b.pulse
+                self._strobe_vao.render(mgl.TRIANGLES, 3)
 
             glfw.swap_buffers(self.window)
 
