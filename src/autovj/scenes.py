@@ -778,15 +778,15 @@ void main(){
     float mouthMask = smoothstep(0.004, -0.004, mouthRing) * step(p.y, -0.072) * fur;
     col = mix(col, vec3(0.35, 0.22, 0.25), mouthMask);
 
-    // whiskers only on the outer cheeks, below eye line
+    // whiskers rooted at the muzzle beside the w-mouth, fanning over the cheek
     float wf = 0.006 + 0.002 * u_high;
     float w = 9.9;
     for (int i = 0; i < 3; i++) {
-        float yy = -0.055 - 0.030 * float(i) + 0.005 * sin(t * 7.0) * u_high;
-        w = min(w, sdSeg(p, vec2(0.115, yy), vec2(0.38, yy - 0.02 + 0.025 * float(i))));
-        w = min(w, sdSeg(p, vec2(-0.115, yy), vec2(-0.38, yy - 0.02 + 0.025 * float(i))));
+        float yy = -0.040 - 0.032 * float(i) + 0.005 * sin(t * 7.0) * u_high;
+        w = min(w, sdSeg(p, vec2(0.055, yy), vec2(0.40, yy - 0.05 + 0.035 * float(i))));
+        w = min(w, sdSeg(p, vec2(-0.055, yy), vec2(-0.40, yy - 0.05 + 0.035 * float(i))));
     }
-    col = mix(col, vec3(0.45, 0.35, 0.38), smoothstep(wf, wf * 0.5, w));
+    col = mix(col, vec3(0.28, 0.20, 0.23), smoothstep(wf, wf * 0.5, w));
 
     // blush
     float blush = smoothstep(0.055, 0.0, length((p - vec2(-0.20, -0.06)) * vec2(1.0, 0.7)))
