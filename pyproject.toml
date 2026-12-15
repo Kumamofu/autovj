@@ -19,6 +19,7 @@ ndi = ["ndi-python>=6.3"]
 
 [project.scripts]
 autovj = "autovj.__main__:main"
+autovj-gui = "autovj.gui:main"
 
 [build-system]
 requires = ["hatchling"]
