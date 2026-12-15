@@ -24,7 +24,29 @@ def _save_ppm(path: str, data: bytes, w: int, h: int) -> None:
         fh.write(data)
 
 
-def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360) -> int:
+def _sanity(name: str, data: bytes) -> bool:
+    """Automatic breakage check: black frame, flat/blank, blown-out.
+
+    Uses max-brightness so legitimately sparse looks (thin scope lines,
+    point clouds) aren't mistaken for a black frame.
+    """
+    a = np.frombuffer(data, np.uint8)
+    mean = float(a.mean())
+    std = float(a.std())
+    mx = float(a.max())
+    if mx < 24.0:
+        print(f"[sanity] ANOMALY {name}: black frame (max={mx:.0f})")
+        return False
+    if mean > 246.0:
+        print(f"[sanity] ANOMALY {name}: blown-out (mean={mean:.1f})")
+        return False
+    if std < 4.0:
+        print(f"[sanity] ANOMALY {name}: flat/blank (std={std:.1f})")
+        return False
+    return True
+
+
+def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360) -> int:  # noqa: C901
     os.makedirs(out_dir, exist_ok=True)
     sr, bs = 44100, 1024
     engine = AudioEngine(sr, bs)
@@ -43,6 +65,7 @@ def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360)
     shot_blocks = [int(blocks * f) for f in (0.35, 0.55, 0.75, 0.97)]
     t = 0.0
     beat_count = 0
+    sanity_ok = True
     for n in range(blocks):
         engine.push(synth.block())
         f, b = engine.snapshot()
@@ -59,12 +82,15 @@ def run_selftest(blocks: int, out_dir: str, width: int = 640, height: int = 360)
                 ctx.clear(0.01, 0.01, 0.02, 1.0)
                 sc.render(f, b, t, bs / sr, PALETTES[0])
                 data = fbo.read(components=3, alignment=1)
+                sanity_ok &= _sanity(sc.name, data)
+                # GL origin is bottom-left; flip so saved images read upright
+                arr = np.frombuffer(data, np.uint8).reshape(height, width, 3)[::-1]
                 path = os.path.join(out_dir, f"frame_{i}_{sc.name}.ppm")
-                _save_ppm(path, data, width, height)
+                _save_ppm(path, arr.tobytes(), width, height)
                 print(f"[selftest] wrote {path}")
 
     print(f"[selftest] blocks={blocks} beats={beat_count} bpm_est={engine.detector.bpm:.1f} (synth={synth.bpm})")
-    ok = beat_count >= blocks * (bs / sr)  # >= ~1 beat/s for a 128 BPM track
+    ok = beat_count >= blocks * (bs / sr) and sanity_ok  # >= ~1 beat/s + no broken frames
     print("[selftest]", "PASS" if ok else "FAIL")
     ctx.release()
     return 0 if ok else 1

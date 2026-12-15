@@ -23,9 +23,9 @@ or a system-audio loopback and it just VJs.
 - **4K-ready** — renders at native framebuffer resolution (Retina/4K/6K), no
   internal downscaling; feed OBS or a projector directly and let the encoder
   decide quality.
-- **Headless self-test** — the whole pipeline runs offline against a
-  built-in synthetic 128 BPM groove, so CI (and your laptop) can verify
-  it without any audio hardware.
+- **Headless self-test with automatic breakage checks** — runs the whole
+  pipeline offline against a built-in synthetic 128 BPM groove, captures every
+  scene, and fails on black/flat/blown-out frames — no eyeballing required.
 
 ## Requirements
 

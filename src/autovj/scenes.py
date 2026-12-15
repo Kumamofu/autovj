@@ -386,7 +386,7 @@ void main() {
     float aur = 0.0;
     for (int i = 0; i < 3; i++) {
         float fi = float(i);
-        float y = q.y + 0.30 + 0.22 * fi
+        float y = q.y - (0.15 + 0.20 * fi)
                 + 0.30 * fbm(q * 1.25 + vec2(0.0, t * 0.08) + w * 1.4 + fi * 3.7);
         float band = exp(-y * y * (9.0 - 2.0 * fi));
         float curtain = fbm(vec2(q.x * (2.6 + fi) + t * (0.3 + 0.2 * fi), y * 2.2 - t * 0.15));
@@ -495,4 +495,204 @@ class MoltenLava(ShaderScene):
     frag_src = FRAG_LAVA
 
 
-SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava]
+# ---- concrete/cute/industrial looks -----------------------------------
+
+FRAG_SAKURA = (
+    FRAG_HEAD
+    + """
+float sdEllipse(vec2 p, vec2 ab) {
+    vec2 q = p / ab;
+    float k0 = length(q);
+    float k1 = length(p / (ab * ab));
+    return k0 * (k0 - 1.0) / max(k1, 1e-4);
+}
+float petal(vec2 p) {
+    float d = sdEllipse(p, vec2(0.16, 0.24));
+    d = max(d, -(length(p - vec2(0.0, 0.30)) - 0.10));  // notched tip
+    return smoothstep(0.015, -0.015, d);
+}
+vec3 layer(vec2 uv, float cells, float speed, float size, float dim) {
+    float drift = u_time * speed * (0.5 + u_energy) + u_pulse * 0.15;
+    vec2 g = uv * cells;
+    g.y += drift;
+    g.x += sin(uv.y * 3.0 + u_time * 0.4) * 0.8;  // wind sway
+    vec2 id = floor(g);
+    vec2 f = fract(g) - 0.5;
+    float h = hash(id);
+    float spin = u_time * (1.5 + 4.0 * u_bass + u_pulse * 6.0) + h * 6.28;
+    float ca = cos(spin), sa = sin(spin);
+    vec2 p = mat2(ca, -sa, sa, ca) * f;
+    p += (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5) * 0.55;
+    float m = petal(p / max(size, 0.15)) * step(0.55, h);
+    vec3 col = hsv2rgb(vec3(0.93 + 0.05 * h, 0.45 + 0.25 * h, dim));
+    return m * col;
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    vec3 sky = mix(vec3(0.10, 0.05, 0.10), vec3(0.28, 0.16, 0.24), v_uv.y)
+             + 0.05 * hsv2rgb(vec3(u_hue, 0.3, 1.0)) * u_energy;
+    vec3 col = sky;
+    col += layer(uv, 4.0, 0.30, 0.80, 0.35) * 0.6;   // far, small dim
+    col += layer(uv, 2.6, 0.45, 1.10, 0.65) * 0.8;
+    col += layer(uv, 1.7, 0.65, 1.40, 0.95);          // near
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_BUBBLES = (
+    FRAG_HEAD
+    + """
+vec3 layer(vec2 uv, float cells, float speed) {
+    float rise = u_time * speed * (0.4 + 1.2 * u_energy);
+    vec2 g = uv * cells;
+    g.y -= rise;
+    vec2 id = floor(g);
+    vec2 f = fract(g) - 0.5;
+    float h = hash(id);
+    if (h < 0.35) return vec3(0.0);
+    vec2 c = (vec2(hash(id + 1.3), hash(id + 5.7)) - 0.5) * 0.45;
+    c.x += sin(u_time * (0.6 + h) + h * 9.0) * 0.05;
+    float d = length(f - c);
+    float r = 0.12 + 0.14 * hash(id + 8.2);
+    // burst on recent beats: ring expands and fades
+    float burst = u_pulse * step(h, 0.5) * smoothstep(0.05, 0.35, d) * (1.0 - u_pulse);
+    float edge = smoothstep(0.03, 0.0, abs(d - r));
+    float fill = smoothstep(r, r * 0.2, d) * 0.25;
+    float rimHue = atan(f.y - c.y, f.x - c.x) * 0.16 + u_centroid * 0.3;
+    vec3 irid = hsv2rgb(vec3(0.85 + rimHue, 0.55, 1.0));
+    float hi = smoothstep(0.045, 0.0, length(f - c - vec2(-r * 0.35, r * 0.35)));
+    return (edge * irid + fill * irid * 0.4 + hi * vec3(1.0)) + burst * irid * 0.8;
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    vec3 bg = mix(vec3(0.06, 0.02, 0.10), vec3(0.02, 0.10, 0.16), v_uv.y + 0.2 * u_bass);
+    bg += 0.10 * hsv2rgb(vec3(u_hue + 0.55, 0.5, 1.0)) * (0.4 + u_energy);
+    vec3 col = bg;
+    col += layer(uv, 3.5, 0.18) * 0.55;
+    col += layer(uv, 2.2, 0.30) * 0.8;
+    col += layer(uv, 1.4, 0.45) * 1.0;
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_GEARS = (
+    FRAG_HEAD
+    + """
+float gear(vec2 p, float R, float w, float teeth, float rot) {
+    float a = atan(p.y, p.x) + rot;
+    float r = length(p);
+    float tooth = step(0.0, cos(a * teeth)) * w * 0.9;
+    float d1 = r - (R + tooth);
+    float d2 = (R - w * 2.4) - r;
+    float hub = r - R * 0.22;
+    float spokes = min(abs(fract(a / 6.2831853 * 4.0 + 0.125) - 0.5) * R * 1.4 - R * 0.05, 1.0);
+    float body = min(max(d1, d2), max(hub, spokes));
+    return smoothstep(0.012, -0.012, body);
+}
+float gearGlow(vec2 p, float R, float teeth, float rot) {
+    float a = atan(p.y, p.x) + rot;
+    return smoothstep(0.10, 0.0, abs(cos(a * teeth))) * smoothstep(0.06, 0.0, abs(length(p) - R));
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float spin = u_time * (0.5 + 1.4 * u_bass + 1.2 * u_pulse) + 2.0 * fbm(uv + u_time * 0.02);
+    vec3 smoke = vec3(0.02, 0.02, 0.025)
+               + 0.05 * vec3(0.6, 0.5, 0.45) * fbm(uv * 2.0 + vec2(0.0, u_time * 0.05));
+    vec3 col = smoke;
+    vec3 steel = vec3(0.30, 0.32, 0.36);
+    vec3 hotc = hsv2rgb(vec3(0.055, 0.95, 1.0));
+    // three meshing gears: speed scales inverse to teeth count
+    float g1 = gear(uv - vec2(-0.42, 0.14), 0.30, 0.030, 12.0,  spin * 1.0);
+    float g2 = gear(uv - vec2(0.06, -0.10), 0.22, 0.028,  9.0, -spin * 12.0 / 9.0 + 0.26);
+    float g3 = gear(uv - vec2(0.44, 0.22), 0.16, 0.026,  7.0,  spin * 12.0 / 7.0 + 0.4);
+    col = mix(col, steel * (0.55 + 0.6 * fbm(uv * 6.0)), max(max(g1, g2), g3));
+    // tooth-tip glow + beat sparks at mesh points
+    float glow = gearGlow(uv - vec2(-0.42, 0.14), 0.30, 12.0,  spin * 1.0)
+               + gearGlow(uv - vec2(0.06, -0.10), 0.22,  9.0, -spin * 12.0 / 9.0 + 0.26)
+               + gearGlow(uv - vec2(0.44, 0.22),  0.16,  7.0,  spin * 12.0 / 7.0 + 0.4);
+    col += glow * hotc * (0.15 + 1.3 * u_energy + 2.2 * u_pulse);
+    vec2 mesh1 = mix(vec2(-0.42, 0.14), vec2(0.06, -0.10), 0.56);
+    vec2 mesh2 = mix(vec2(0.06, -0.10), vec2(0.44, 0.22), 0.56);
+    float spark = exp(-length(uv - mesh1) * 26.0) + exp(-length(uv - mesh2) * 26.0);
+    col += spark * hotc * (0.15 + u_pulse * 1.6 + u_bass * 0.5);
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+FRAG_SYNTHWAVE = (
+    FRAG_HEAD
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float horizon = -0.12;
+    float scroll = u_time * (0.8 + 2.5 * u_energy) + u_pulse * 1.5;
+
+    // floor grid
+    vec3 col;
+    if (uv.y < horizon) {
+        float z = 0.5 / max(horizon - uv.y, 0.004) * 0.16 + 1.0;
+        vec2 g = vec2(uv.x * z * 2.2, z * 1.5 + scroll);
+        float lw = 0.035 / z;
+        float vl = smoothstep(lw, 0.0, abs(fract(g.x) - 0.5) * 0.5);
+        float hl = smoothstep(0.012, 0.0, abs(fract(g.y) - 0.5) * 0.5);
+        vec3 neon = hsv2rgb(vec3(u_hue + 0.85, 0.85, 1.0));
+        col = mix(vec3(0.015, 0.0, 0.03), neon, max(vl, hl) * (0.5 + 0.5 * u_energy));
+        col += neon * exp(-z * 0.30) * 0.20;           // distance haze
+        col = mix(vec3(0.05, 0.0, 0.09), col, clamp(z * 0.5, 0.0, 1.0));  // horizon fade
+    } else {
+        // sky + sun + ridge silhouettes
+        vec2 sunp = vec2(0.0, 0.16);
+        float d = length((uv - sunp) * vec2(0.85, 1.0));
+        float R = 0.26 + 0.02 * u_pulse;
+        float sun = smoothstep(R, R - 0.006, d);
+        float stripes = step(0.42, fract(uv.y * (14.0 + 6.0 * u_bass)));
+        sun *= mix(1.0, stripes, smoothstep(-0.06, 0.28, uv.y));
+        float t = clamp((uv.y - sunp.y + R) / (2.0 * R), 0.0, 1.0);
+        vec3 sunCol = mix(hsv2rgb(vec3(0.92, 0.9, 1.0)), hsv2rgb(vec3(0.12, 0.85, 1.0)), t);
+        vec3 sky = mix(vec3(0.10, 0.01, 0.14), vec3(0.02, 0.0, 0.06), pow(v_uv.y, 1.2));
+        col = sky;
+        float st = step(0.9955, hash(floor(v_uv * 260.0))) * (0.4 + 0.6 * sin(u_time * 3.0 + hash(floor(v_uv * 260.0)) * 40.0));
+        col += st * (0.3 + u_high);
+        col = mix(col, sky * 0.2, clamp(d - R, 0.0, 1.0) * 0.0);
+        col += exp(-d * 6.0) * sunCol * (0.25 + 0.4 * u_energy + 0.6 * u_pulse);
+        col = mix(col, sunCol * (1.0 + 0.5 * u_pulse), sun);
+        // ridge lines
+        float ridge = fbm(vec2(uv.x * 2.2, 3.7)) * 0.13 + fbm(vec2(uv.x * 6.0, 8.1)) * 0.05;
+        float m1 = smoothstep(ridge + 0.005, ridge - 0.005, uv.y - horizon);
+        col = mix(col, vec3(0.01, 0.0, 0.02), m1);
+        col += (1.0 - smoothstep(0.0, 0.02, abs(uv.y - horizon - ridge))) * hsv2rgb(vec3(u_hue + 0.5, 0.8, 1.0)) * 0.35 * u_energy;
+    }
+    frag_color = vec4(col, 1.0);
+}
+"""
+)
+
+
+class SakuraDrift(ShaderScene):
+    name = "sakura"
+    frag_src = FRAG_SAKURA
+
+
+class SoapBubbles(ShaderScene):
+    name = "bubbles"
+    frag_src = FRAG_BUBBLES
+
+
+class Gearworks(ShaderScene):
+    name = "gears"
+    frag_src = FRAG_GEARS
+
+
+class SynthwaveSunset(ShaderScene):
+    name = "synthwave"
+    frag_src = FRAG_SYNTHWAVE
+
+
+SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava,
+                   SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset]
