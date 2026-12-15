@@ -54,11 +54,6 @@ class VJApp:
     def _init_window(self) -> None:
         if not glfw.init():
             raise RuntimeError("glfw.init failed")
-        if self.no_blank:
-            try:
-                glfw.swap_control(0)  # disable vsync wait; we pace ourselves
-            except Exception:
-                pass
         mode = glfw.get_video_mode(glfw.get_primary_monitor()) if self.fullscreen else None
         if mode:
             w, h = mode.resolution
@@ -97,13 +92,13 @@ class VJApp:
         self._default_fb = self._ctx.detect_framebuffer()
 
     def _create(self, mode):  # noqa: ANN001, ANN202
-        hints = [
-            glfw.CONTEXT_RELEASE_BEHAVIOR, glfw.NORELEASE,
-        ]
-        glfw.window_hints(hints)
+        try:
+            glfw.window_hint(glfw.CONTEXT_RELEASE_BEHAVIOR, glfw.RELEASE_BEHAVIOR_NONE)
+        except AttributeError:  # older glfw bindings
+            pass
         glfw.window_hint(glfw.RESIZABLE, glfw.TRUE)
-        glfw.window_hint(glfw.context_version_major, 3)
-        glfw.window_hint(glfw.context_version_minor, 3)
+        glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
+        glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
         try:
             glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
             glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, glfw.TRUE)
