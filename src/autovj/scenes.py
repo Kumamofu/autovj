@@ -674,6 +674,146 @@ void main() {
 )
 
 
+FRAG_NEKO = (
+    FRAG_HEAD
+    + """
+float sdC(vec2 p, float r){ return length(p) - r; }
+float sdSeg(vec2 p, vec2 a, vec2 b){
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+// smooth-min union
+float smin(float a, float b, float k){
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+// signed half-plane (positive on left of a->b)
+float halfp(vec2 p, vec2 a, vec2 b){
+    vec2 e = b - a;
+    return (e.x * (p.y - a.y) - e.y * (p.x - a.x)) / max(length(e), 1e-5);
+}
+// winding-independent signed-ish triangle
+float tri(vec2 p, vec2 a, vec2 b, vec2 c){
+    float e1 = halfp(p, a, b), e2 = halfp(p, b, c), e3 = halfp(p, c, a);
+    bool in1 = e1 <= 0.0 && e2 <= 0.0 && e3 <= 0.0;
+    bool in2 = e1 >= 0.0 && e2 >= 0.0 && e3 >= 0.0;
+    float mag = max(abs(e1), max(abs(e2), abs(e3)));
+    return (in1 || in2) ? -mag : mag;
+}
+float paw(vec2 p, float s){
+    // one pad + three toes, scaled
+    float d = sdC(p - vec2(0.0, -0.34), 0.34) ;
+    d = min(d, sdC(p - vec2(-0.52, 0.34), 0.20));
+    d = min(d, sdC(p - vec2(0.0, 0.52), 0.20));
+    d = min(d, sdC(p - vec2(0.52, 0.34), 0.20));
+    return d * s;
+}
+void main(){
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass, energy = u_energy;
+
+    // ---------- pastel background with drifting paw prints ----------
+    vec3 bg = hsv2rgb(vec3(u_hue + 0.02 * sin(t * 0.15), 0.28 * u_sat, 0.93));
+    bg += 0.06 * vec3(1.0, 0.6, 0.8) * (0.5 + 0.5 * sin(uv.y * 3.0 + t));
+    vec2 gp = uv * 1.7 + vec2(t * 0.05, t * 0.11);
+    vec2 cell = floor(gp), q = fract(gp) - 0.5;
+    float r = hash(cell);
+    float rot = r * 6.2831;
+    vec2 qr = vec2(cos(rot) * q.x - sin(rot) * q.y, sin(rot) * q.x + cos(rot) * q.y);
+    float pd = paw(qr * 1.4, 0.9);
+    float pawm = smoothstep(0.02, -0.02, pd) * step(0.60, r) * 0.30;
+    bg = mix(bg, hsv2rgb(vec3(u_hue, 0.55 * u_sat, 0.85)), pawm);
+
+    // ---------- the cat ----------
+    float bob = 0.015 * sin(t * 1.6) + 0.02 * pulse;
+    vec2 p = uv - vec2(0.0, bob - 0.02);
+    float sq = 1.0 + 0.05 * pulse;                       // beat squash
+    vec2 ph = vec2(p.x / sqrt(sq), p.y * sqrt(sq));      // volume-ish
+    float head = sdC(ph, 0.315);
+
+    // ears (triangular cat ears, twitching with treble)
+    float tw = 0.10 * u_high * sin(t * 9.0);
+    vec2 e1 = p - vec2(-0.185, 0.235), e2 = p - vec2(0.185, 0.235);
+    float a1 = -0.18 - tw, a2 = 0.18 + tw;
+    vec2 e1r = vec2(cos(a1) * e1.x - sin(a1) * e1.y, sin(a1) * e1.x + cos(a1) * e1.y);
+    vec2 e2r = vec2(cos(a2) * e2.x - sin(a2) * e2.y, sin(a2) * e2.x + cos(a2) * e2.y);
+    // filled triangles (signed)
+    float ear1 = tri(e1r, vec2(-0.145, -0.115), vec2(0.145, -0.115), vec2(0.03, 0.155));
+    float ear2 = tri(e2r, vec2(-0.145, -0.115), vec2(0.145, -0.115), vec2(-0.03, 0.155));
+    float earIn1 = tri(e1r, vec2(-0.082, -0.06), vec2(0.082, -0.06), vec2(0.015, 0.075));
+    float earIn2 = tri(e2r, vec2(-0.082, -0.06), vec2(0.082, -0.06), vec2(-0.015, 0.075));
+
+    float body = sdC((p - vec2(0.0, -0.74)) * vec2(0.78, 1.0), 0.44);
+    float furSDF = smin(head, smin(ear1, ear2, 0.04), 0.02);
+    furSDF = smin(furSDF, body, 0.12);
+
+    float fur = smoothstep(0.006, -0.006, furSDF);
+    vec3 furCol = mix(vec3(1.0), hsv2rgb(vec3(u_hue, 0.22 * u_sat, 1.0)), 0.28);
+    vec3 col = bg;
+    col = mix(col, furCol, fur);
+    // ear insides only where fur
+    float earIn = smoothstep(0.004, -0.004, min(earIn1, earIn2));
+    col = mix(col, vec3(1.0, 0.62, 0.72), earIn * fur);
+
+    // eyes: big, blink every ~2.8s, pupils dilate on pulse
+    float blink = mix(0.10, 1.0, 1.0 - step(0.90, fract(t * 0.36 + 0.13)));
+    vec2 pe = p - vec2(p.x < 0.0 ? -0.125 : 0.125, 0.03);
+    float eyeOpen = smoothstep(0.004, -0.004,
+        (length(vec2(pe.x, pe.y / blink)) - 0.075));
+    col = mix(col, vec3(0.10, 0.07, 0.09), eyeOpen * fur);
+    float pupR = 0.030 + 0.020 * pulse + 0.010 * bass;
+    float pup = smoothstep(0.003, -0.003, length(pe * vec2(1.15, 1.0 / max(blink, 0.12))) - pupR);
+    col = mix(col, hsv2rgb(vec3(u_hue, 0.75, 0.55)), pup * eyeOpen * fur);
+    float shine = smoothstep(0.003, -0.003, length(pe - vec2(0.018, 0.022 * blink)) - 0.011);
+    col = mix(col, vec3(1.0), shine * eyeOpen * fur);
+
+    // nose (small pink triangle) + w-shaped mouth BELOW the nose
+    float nose = smoothstep(0.004, -0.004,
+        tri(p, vec2(-0.028, -0.050), vec2(0.028, -0.050), vec2(0.0, -0.018)));
+    col = mix(col, vec3(1.0, 0.45, 0.55), clamp(nose, 0.0, 1.0) * fur);
+    float mouthRing = min(
+        abs(sdC(p - vec2(-0.040, -0.075), 0.040)) - 0.007,
+        abs(sdC(p - vec2(0.040, -0.075), 0.040)) - 0.007);
+    float mouthMask = smoothstep(0.004, -0.004, mouthRing) * step(p.y, -0.072) * fur;
+    col = mix(col, vec3(0.35, 0.22, 0.25), mouthMask);
+
+    // whiskers only on the outer cheeks, below eye line
+    float wf = 0.006 + 0.002 * u_high;
+    float w = 9.9;
+    for (int i = 0; i < 3; i++) {
+        float yy = -0.055 - 0.030 * float(i) + 0.005 * sin(t * 7.0) * u_high;
+        w = min(w, sdSeg(p, vec2(0.115, yy), vec2(0.38, yy - 0.02 + 0.025 * float(i))));
+        w = min(w, sdSeg(p, vec2(-0.115, yy), vec2(-0.38, yy - 0.02 + 0.025 * float(i))));
+    }
+    col = mix(col, vec3(0.45, 0.35, 0.38), smoothstep(wf, wf * 0.5, w));
+
+    // blush
+    float blush = smoothstep(0.055, 0.0, length((p - vec2(-0.20, -0.06)) * vec2(1.0, 0.7)))
+                + smoothstep(0.055, 0.0, length((p - vec2(0.20, -0.06)) * vec2(1.0, 0.7)));
+    col = mix(col, vec3(1.0, 0.55, 0.65), clamp(blush, 0.0, 1.0) * 0.35 * fur);
+
+    // sparkles float up on energy
+    vec2 sp = uv * 3.0 + vec2(0.0, -t * 0.6);
+    vec2 sc = floor(sp);
+    float sr = hash(sc);
+    vec2 sm = fract(sp) - 0.5;
+    float tw2 = fract(t * 0.8 + sr);
+    float star = step(0.88, sr) * smoothstep(0.0, 0.35, sin(tw2 * 3.1416))
+               * smoothstep(0.10 + 0.15 * energy, 0.0, length(sm));
+    col += star * vec3(1.0, 0.9, 0.6);
+
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+class NekoCute(ShaderScene):
+    name = "neko"
+    frag_src = FRAG_NEKO
+
+
 class SakuraDrift(ShaderScene):
     name = "sakura"
     frag_src = FRAG_SAKURA
@@ -695,4 +835,5 @@ class SynthwaveSunset(ShaderScene):
 
 
 SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava,
-                   SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset]
+                   SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset,
+                   NekoCute]

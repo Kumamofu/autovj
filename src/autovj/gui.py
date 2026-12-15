@@ -115,7 +115,7 @@ class AutovjGUI:
 
         ttk.Label(frm, foreground="#666", text=(
             "操作: Space=次のシーン  C=パレット  F=全画面  Q=終了   |   "
-            "シーン: bars/scope/rings/kaleido + aurora/caustics/clouds/lava + sakura/bubbles/gears/synthwave"
+            "シーン: bars/scope/rings/kaleido + aurora/caustics/clouds/lava + sakura/bubbles/gears/synthwave/neko"
         )).grid(row=6, column=0, sticky="w")
 
         for var in (self.source_mode, self.device_var, self.file_var, self.prompt_var,
