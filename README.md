@@ -15,7 +15,7 @@ or a system-audio loopback and it just VJs.
   band energies, RMS with auto gain, spectral centroid, spectral flux.
 - **Beat detection** — adaptive median threshold on spectral flux with a
   refractory gate, plus a running BPM estimate (median inter-onset).
-- **19 scenes** — mirrored spectrum bars, a circular oscilloscope, pulsing
+- **23 scenes** — mirrored spectrum bars, a circular oscilloscope, pulsing
   rings, an orbiting kaleidoscope, aurora/caustics/cloudscape/lava,
   sakura drift, soap bubbles, gearworks, a synthwave sunset, a kawaii
   set: **neko** (reactive cute-cat — blinks on a timer, pupils dilate on the
@@ -24,7 +24,11 @@ or a system-audio loopback and it just VJs.
   cup with pearls that bounce on the beat); and an underground set:
   **lasers** (RGB laser fan over a neon grid floor), **glyph** (rotating
   chuuni magic circle with beat shockwave), **vhs** (cursed CRT smiley with
-  chromatic split, tearing and a blinking REC dot).
+  chromatic split, tearing and a blinking REC dot), **danmaku** (niconico
+  comment barrage with procedurally-drawn pseudo-kanji + 888888 bursts),
+  **spellcard** (Touhou-style 《spell card name》 nameplate), **penlight**
+  (wotagei penlight sea over a crowd silhouette), **mixcd** (handmade
+  mixtape sleeve with tracklist that highlights on the beat).
   Scenes auto-switch every N beats (or on `Space`), colors ride the
   spectral centroid through selectable palettes, and every onset fires a
   global pulse that pumps size/brightness everywhere.

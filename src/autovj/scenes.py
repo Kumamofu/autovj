@@ -1271,6 +1271,347 @@ class VhsHaunt(ShaderScene):
     frag_src = FRAG_VHS
 
 
+GLYPH_LIB = """
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+float sdBox(vec2 p, vec2 b) {
+    vec2 d = abs(p) - b;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+// procedural kanji-ish glyph: hash-selected strokes laid out on a grid in
+// an em-square. Thin, stroke-per-row -> reads as distant Japanese text.
+float glyph(vec2 p, float seed) {
+    float d = 1.0;
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float h = hash(vec2(seed + 3.7 * fi, seed * 1.31 - fi));
+        if (h < 0.42) {  // horizontal stroke, row i
+            float yy = -0.34 + 0.68 * (fi + hash(vec2(seed, fi + 17.0))) / 6.0;
+            float xa = -0.42 + 0.25 * hash(vec2(seed, fi + 19.0));
+            float xb = 0.42 - 0.25 * hash(vec2(seed, fi + 23.0));
+            d = min(d, max(abs(p.y - yy), max(p.x - xb, xa - p.x)));
+        } else if (h < 0.76) {  // vertical stroke, column i
+            float xx = -0.34 + 0.68 * (fi + hash(vec2(seed, fi + 29.0))) / 6.0;
+            float ya = -0.42 + 0.25 * hash(vec2(seed, fi + 31.0));
+            float yb = 0.42 - 0.25 * hash(vec2(seed, fi + 37.0));
+            d = min(d, max(abs(p.x - xx), max(p.y - yb, ya - p.y)));
+        } else {  // dot
+            vec2 c = (vec2(hash(vec2(seed, fi + 41.0)),
+                           hash(vec2(seed, fi + 43.0))) - 0.5) * 0.7;
+            d = min(d, length(p - c) - 0.05);
+        }
+    }
+    return d;
+}
+float shape8(vec2 p) {
+    float r1 = abs(length(p - vec2(0.0, 0.24)) - 0.21);
+    float r2 = abs(length(p - vec2(0.0, -0.25)) - 0.16);
+    return min(r1, r2) - 0.05;
+}
+float shapeW(vec2 p) {
+    float d = sdSeg(p, vec2(-0.36, 0.32), vec2(-0.14, -0.30));
+    d = min(d, sdSeg(p, vec2(-0.14, -0.30), vec2(0.06, 0.28)));
+    d = min(d, sdSeg(p, vec2(0.06, 0.28), vec2(0.34, -0.30)));
+    return d - 0.05;
+}
+"""
+
+
+FRAG_DANMAKU = (
+    FRAG_HEAD
+    + GLYPH_LIB
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+    // dark hall: black up top, faint stage glow at the bottom
+    vec3 col = mix(vec3(0.010, 0.010, 0.018), vec3(0.045, 0.035, 0.075),
+                   pow(1.0 - v_uv.y, 1.6) * (0.5 + bass));
+    col += (0.03 / (length((uv - vec2(0.0, 0.55)) * vec2(1.0, 2.2)) + 0.25))
+         * vec3(0.7, 0.5, 0.9) * (0.10 + 0.22 * u_energy);
+
+    float hot = clamp(0.35 + 1.3 * u_energy, 0.25, 1.0);
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float yl = -0.42 + fi * 0.17;
+        float lane = hash(vec2(fi, 3.0));
+        float sc = 0.058 + 0.05 * lane;
+        float sp = 0.10 + 0.14 * hash(vec2(fi, 9.0));
+        sp *= 0.75 + 1.1 * u_energy + 0.5 * pulse;
+        vec2 p = (uv - vec2(0.0, yl)) / sc;
+        p.x += t * sp / sc;
+        vec2 c = vec2(floor(p.x), 0.0);
+        float gseed = hash(vec2(c.x * 0.37 + fi * 7.3, fi));
+        if (gseed > 0.84) continue;  // word gap
+        float d;
+        vec3 tc = vec3(0.95);
+        float hueSel = hash(vec2(fi, 5.0));
+        if (hueSel < 0.12) tc = vec3(1.0, 0.55, 0.75);   // idol pink
+        else if (hueSel < 0.24) tc = vec3(0.45, 0.95, 1.0);  // cyan
+        else if (hueSel < 0.30) tc = vec3(1.0, 0.85, 0.35);  // gold
+        float kind = hash(vec2(fi, 13.0));
+        if (kind < 0.15) {
+            d = shape8(fract(p.x) - 0.5 + vec2(0.0, p.y));
+            tc = vec3(1.0, 0.85, 0.35);
+        } else {
+            d = glyph(fract(p.x) - 0.5 + vec2(0.0, p.y), gseed * 97.0);
+        }
+        float m = smoothstep(0.05, 0.012, d)
+                * smoothstep(sc * 1.4, sc * 0.85, abs(uv.y - yl));
+        float a = step(gseed, hot) * 0.9;
+        // new comments flash on the beat
+        a *= 0.75 + 0.6 * pulse * step(0.5, hash(vec2(c.x, floor(t * 2.0))));
+        col = mix(col, tc, clamp(m * a, 0.0, 1.0));
+    }
+
+    // center 888888 burst on the beat
+    vec2 pc = uv / 0.11;
+    float e8 = 1.0;
+    for (int k = 0; k < 6; k++) {
+        vec2 q = pc - vec2(float(k) - 2.5, 0.0);
+        e8 = min(e8, shape8(q));
+    }
+    col += vec3(1.0, 0.85, 0.35) * smoothstep(0.1, -0.1, e8) * step(0.55, pulse) * 0.9;
+    // w cluster near the top
+    vec2 pw = (uv - vec2(0.52, 0.30)) / 0.05;
+    float wsh = 1.0;
+    for (int k = 0; k < 3; k++) {
+        wsh = min(wsh, shapeW(pw - vec2(float(k) * 0.95 - 0.95, 0.0)));
+    }
+    col += vec3(1.0) * smoothstep(0.1, -0.1, wsh) * step(0.35, bass) * 0.55;
+
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_SPELLCARD = (
+    FRAG_HEAD
+    + GLYPH_LIB
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse;
+    float bt = floor(t);
+    float local = fract(t);
+
+    // ---------- crimson card backdrop ----------
+    float r = length(uv);
+    vec3 col = mix(vec3(0.13, 0.015, 0.04), vec3(0.015, 0.0, 0.01), smoothstep(0.2, 0.9, r));
+    float a0 = atan(uv.y, uv.x);
+    col += step(0.7, fract(a0 * 1.91 + t * 0.04)) * 0.020;  // slow dark rays
+    // flying card streak (section marker)
+    float cx = 2.3 - 2.9 * fract(t * 0.11);
+    float card = sdBox((uv - vec2(cx, -0.40)) * vec2(1.0, 1.0), vec2(0.30, 0.06));
+    col = mix(col, vec3(0.22, 0.02, 0.06), smoothstep(0.01, -0.01, card));
+    col += vec3(1.0, 0.8, 0.7) * smoothstep(0.0, -0.02, card) * 0.25;
+    float cg = glyph((uv - vec2(cx + 0.12, -0.40)) * 9.0, 42.0);
+    col += vec3(1.0) * smoothstep(0.06, 0.02, cg) * smoothstep(0.01, -0.01, card + 0.02) * 0.7;
+
+    // ---------- the spell card title ----------
+    float pop = 1.0 + 0.07 * pulse;
+    vec2 p = uv / pop;
+    float appear = smoothstep(0.0, 0.22, local);
+    float jit = step(0.8, hash(vec2(bt, floor(uv.y * 90.0)))) * 0.012;
+    p.x += jit;
+
+    // 《 》: double chevron per side, sized to hug the title
+    float bk = 9.9;
+    for (int s = 0; s < 2; s++) {
+        float sx = (s == 0) ? 1.0 : -1.0;
+        bk = min(bk, sdSeg(p, sx * vec2(0.46, 0.30), sx * vec2(0.30, 0.02)));
+        bk = min(bk, sdSeg(p, sx * vec2(0.30, 0.02), sx * vec2(0.46, -0.26)));
+        bk = min(bk, sdSeg(p, sx * vec2(0.41, 0.22), sx * vec2(0.28, 0.02)));
+        bk = min(bk, sdSeg(p, sx * vec2(0.28, 0.02), sx * vec2(0.41, -0.18)));
+    }
+    col += vec3(1.0) * smoothstep(0.012, 0.004, bk) * appear;
+
+    // main title: 4 glyphs, rerolled every second
+    vec2 g1 = (p - vec2(0.0, 0.04)) / 0.19;
+    vec2 q1 = vec2(g1.x - floor(g1.x) - 0.5, g1.y - 0.5);
+    float d1 = glyph(q1, hash(vec2(floor(g1.x) * 0.617, bt)) * 131.0);
+    float inx = step(abs(p.x), 0.44);
+    col += vec3(1.0) * smoothstep(0.06, 0.018, d1) * inx * appear;
+
+    // furigana: tiny glyphs above the title
+    vec2 g2 = (p - vec2(0.0, 0.27)) / 0.075;
+    vec2 q2 = vec2(g2.x - floor(g2.x) - 0.5, g2.y - 0.5);
+    float d2 = glyph(q2, hash(vec2(floor(g2.x) * 0.41 + 9.0, bt)) * 211.0);
+    col += vec3(1.0, 0.85, 0.85) * smoothstep(0.08, 0.03, d2)
+         * step(abs(p.x), 0.32) * appear * 0.6;
+
+    // subtitle line below
+    vec2 g3 = (p - vec2(0.0, -0.24)) / 0.12;
+    vec2 q3 = vec2(g3.x - floor(g3.x) - 0.5, g3.y - 0.5);
+    float d3 = glyph(q3, hash(vec2(floor(g3.x) * 0.233 + 5.0, bt * 0.5)) * 317.0);
+    col += vec3(0.95, 0.75, 0.75) * smoothstep(0.07, 0.02, d3)
+         * step(abs(p.x), 0.50) * appear * 0.85;
+
+    // crimson rim, beat pulse
+    col += vec3(0.9, 0.15, 0.25) * (0.004 / (abs(r - 0.52) + 0.004)) * (0.25 + 0.9 * pulse);
+    col *= 1.05 - 0.6 * smoothstep(0.5, 1.1, r);  // vignette
+    col *= 0.96 + 0.06 * hash(floor(uv * 300.0) + floor(t * 24.0));  // grain
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_PENLIGHT = (
+    FRAG_HEAD
+    + GLYPH_LIB
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+    // hall dark, stage glow from above
+    vec3 col = mix(vec3(0.008, 0.008, 0.016), vec3(0.03, 0.025, 0.05),
+                   pow(1.0 - v_uv.y, 1.8) + 0.35 * bass);
+    col += (0.05 / (length((uv - vec2(0.0, 0.7)) * vec2(1.0, 1.6)) + 0.35))
+         * vec3(0.6, 0.45, 0.9) * (0.12 + 0.3 * u_energy);
+
+    // ---------- penlight sea, four depth rows ----------
+    for (int row = 0; row < 4; row++) {
+        float fr = float(row);
+        float yb = -0.12 - fr * 0.085;
+        float sc = 1.0 - fr * 0.14;
+        for (int col_i = 0; col_i < 14; col_i++) {
+            float fc = float(col_i);
+            vec2 seedv = vec2(fc + 1.7, fr * 13.0 + 2.0);
+            float x0 = (-1.45 + 0.225 * fc + 0.07 * hash(seedv)) * 1.18;
+            float sway = 0.35 * sin(t * 2.2 + fc * 0.9 + fr * 2.1);
+            sway += 0.25 * pulse * sin(fc * 3.0 + fr);
+            vec2 base = vec2(x0 * sc, yb);
+            vec2 top = base + vec2(sway * 0.11, (0.11 + 0.03 * hash(seedv + 4.0)) * sc)
+                     + vec2(0.0, pulse * 0.035 * hash(seedv + 8.0));
+            float shaft = sdSeg(uv, base, top) - 0.005 * sc;
+            col = mix(col, vec3(0.10), smoothstep(0.0, -0.003, shaft));
+            // tip glow: solid colors or rainbow-mode
+            float mode = hash(seedv + 21.0);
+            vec3 pc = hsv2rgb(vec3(0.9, 0.6, 1.0));
+            if (mode < 0.2) pc = vec3(1.0, 0.5, 0.7);
+            else if (mode < 0.4) pc = vec3(0.4, 0.95, 1.0);
+            else if (mode < 0.5) pc = vec3(1.0, 0.85, 0.35);
+            else if (mode < 0.6) pc = vec3(0.6, 1.0, 0.5);
+            else pc = hsv2rgb(vec3(fract(t * 0.45 + hash(seedv + 33.0)), 0.85, 1.0));
+            float tip = length(uv - top);
+            float br = (0.8 + 1.2 * pulse) * sc;
+            col += pc * 0.0045 / (tip + 0.020) * br;
+            col += pc * smoothstep(0.010 * sc, 0.004, tip) * br;
+        }
+    }
+
+    // ---------- crowd silhouette ----------
+    vec2 sp = vec2(uv.x * 7.0, 0.0);
+    float ci = floor(sp.x);
+    float hx = (fract(sp.x) - 0.5) * 0.20;
+    float head = length(vec2(hx, (uv.y + 0.295 + 0.03 * hash(vec2(ci, 1.0))) * 2.4)) - 0.38;
+    float shoulders = uv.y - (-0.40 + 0.03 * hash(vec2(ci, 2.0)));
+    float sil = min(head, shoulders);
+    float jump = pulse * 0.02 * hash(vec2(ci, 3.0));
+    sil = smoothstep(0.004, -0.004, sil + jump);
+    col = mix(col, vec3(0.005), sil * 0.92);
+
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_MIXCD = (
+    FRAG_HEAD
+    + GLYPH_LIB
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse;
+    // ---------- paper jacket ----------
+    vec2 sp = (uv - vec2(0.02, 0.0)) * vec2(1.35, 1.0);  // slight crop like a sleeve
+    vec3 paper = mix(vec3(0.94, 0.93, 0.90), vec3(0.80, 0.78, 0.73),
+                     0.4 + 0.6 * fbm(uv * 2.2 + 3.0));
+    vec3 col = paper * (0.96 + 0.04 * sin(uv.y * 40.0));
+    col *= 0.92 + 0.10 * fbm(uv * 6.0 - t * 0.05);  // grain
+
+    // ---------- diagonal magenta tape + marker title ----------
+    float ta = -0.35;
+    vec2 tp = vec2(cos(ta) * uv.x + sin(ta) * uv.y,
+                   -sin(ta) * uv.x + cos(ta) * uv.y);
+    float tape = smoothstep(0.055, 0.05, abs(tp.y - 0.30));
+    col = mix(col, vec3(0.92, 0.15, 0.55), tape * 0.9);
+    // marker title: small glyph run along the tape
+    vec2 tg0 = (tp - vec2(-0.30, 0.30)) / 0.075;
+    vec2 tgc = vec2(tg0.x - floor(tg0.x) - 0.5, tg0.y - 0.5);
+    float tg = glyph(tgc, hash(vec2(floor(tg0.x) * 1.7, 66.0)) * 151.0);
+    col = mix(col, vec3(0.05), smoothstep(0.06, 0.02, tg)
+            * step(abs(tg0.y), 0.6) * tape);
+
+    // ---------- tracklist sheet ----------
+    float sheet = sdBox(uv - vec2(0.0, -0.14), vec2(0.44, 0.30));
+    col = mix(col, vec3(0.98, 0.97, 0.95), smoothstep(0.01, -0.01, sheet));
+    float bt = floor(t * 0.5);
+    // highlight band sweeping the rows on the beat
+    float row = floor((0.14 - uv.y) * 7.0);
+    float act = step(2.5, mod(bt + row, 6.0));
+    col = mix(col, vec3(1.0, 0.85, 0.2), act * smoothstep(0.01, -0.01, sheet)
+                * step(0.4, pulse) * 0.65);
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float ry = 0.0 - fi * 0.088;
+        // track number: two small squares
+        col = mix(col, vec3(0.1), smoothstep(0.004, 0.0,
+                abs(sdBox(uv - vec2(-0.37, ry), vec2(0.008, 0.011)))));
+        col = mix(col, vec3(0.1), smoothstep(0.004, 0.0,
+                abs(sdBox(uv - vec2(-0.345, ry), vec2(0.008, 0.011)))));
+        // glyph text run + trailing duration
+        vec2 q = (uv - vec2(-0.05, ry)) / 0.042;
+        vec2 qc = vec2(q.x - floor(q.x) - 0.5, q.y - 0.5);
+        float d = glyph(qc, hash(vec2(floor(q.x) * 0.71 + fi * 3.1, bt)) * 151.0);
+        float inRun = step(abs(uv.x + 0.05), 0.26 + 0.2 * hash(vec2(fi, 7.0)));
+        col = mix(col, vec3(0.08), smoothstep(0.055, 0.015, d)
+                * step(abs(uv.y - ry), 0.020) * inRun);
+        float dur = 0.008 / (abs(uv.x - 0.34) + 0.003) * step(abs(uv.y - ry), 0.012);
+        col += vec3(0.1) * min(dur, 1.0) * 0.5;
+    }
+    // side label + price tag
+    float tag = sdBox(uv - vec2(0.34, 0.34), vec2(0.11, 0.06));
+    col = mix(col, vec3(1.0, 0.35, 0.2), smoothstep(0.01, -0.01, tag));
+    float tgg = glyph((uv - vec2(0.34, 0.34)) * 9.0, 88.0);
+    col = mix(col, vec3(1.0), smoothstep(0.06, 0.02, tgg) * smoothstep(0.01, -0.01, tag));
+
+    // beat jitter + tape wear
+    col = mix(col, 1.0 - col, pulse * 0.10);
+    col = mix(col, vec3(1.0), smoothstep(0.008, 0.0, abs(uv.y - 0.05 - 0.3 * hash(vec2(bt, 0.5))))
+            * 0.25 * step(0.7, hash(vec2(bt, 1.5))));  // tape wrinkle flash
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+class DanmakuStorm(ShaderScene):
+    name = "danmaku"
+    frag_src = FRAG_DANMAKU
+
+
+class SpellCard(ShaderScene):
+    name = "spellcard"
+    frag_src = FRAG_SPELLCARD
+
+
+class PenlightSea(ShaderScene):
+    name = "penlight"
+    frag_src = FRAG_PENLIGHT
+
+
+class MixcdJacket(ShaderScene):
+    name = "mixcd"
+    frag_src = FRAG_MIXCD
+
+
 class SakuraDrift(ShaderScene):
     name = "sakura"
     frag_src = FRAG_SAKURA
@@ -1294,4 +1635,5 @@ class SynthwaveSunset(ShaderScene):
 SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava,
                    SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset,
                    NekoCute, HeartsDrift, RainbowPastel, BobaKawaii,
-                   LaserCage, ChuuniGlyph, VhsHaunt]
+                   LaserCage, ChuuniGlyph, VhsHaunt,
+                   DanmakuStorm, SpellCard, PenlightSea, MixcdJacket]
