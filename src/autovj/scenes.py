@@ -1060,6 +1060,217 @@ class BobaKawaii(ShaderScene):
     frag_src = FRAG_BOBA
 
 
+FRAG_LASERS = (
+    FRAG_HEAD
+    + """
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+    float horizon = -0.08;
+    vec3 col = vec3(0.015, 0.008, 0.03);  // dark stage
+    float beatq = floor(t * 2.0);
+
+    // ---------- laser fan from overhead emitters ----------
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        vec2 e = vec2(-1.35 + 0.54 * fi, 0.48);
+        float seed = hash(vec2(fi, beatq));
+        float a0 = mix(-2.55, -0.6, seed);                 // aim down, re-rolled each beat
+        float swing = sin(t * (1.1 + 0.5 * hash(vec2(fi, 7.0))) + fi * 2.1);
+        float a = a0 + swing * (0.30 + 0.65 * bass + 0.5 * pulse);
+        vec2 dir = vec2(sin(a), -cos(a));
+        vec2 vp = uv - e;
+        float along = dot(vp, dir);
+        float d = length(vp - dir * max(along, 0.0));
+        float beam = 0.003 / (d + 0.010);
+        beam *= step(0.0, along) * (0.35 + 0.65 * exp(-length(vp) * 0.55));
+        // locked laser primaries: red / green / blue
+        vec3 lc = (mod(fi, 3.0) < 0.5) ? vec3(1.0, 0.07, 0.12)
+                : (mod(fi, 3.0) < 1.5) ? vec3(0.10, 1.0, 0.25)
+                : vec3(0.15, 0.35, 1.0);
+        col += beam * lc * (0.30 + 0.85 * pulse + 0.4 * u_energy);
+        col += lc * 0.5 * smoothstep(0.022, 0.006, length(uv - e));
+    }
+
+    // ---------- perspective grid floor (branchless; derivatives stay uniform) ----------
+    float y = horizon - uv.y;              // >0 on the floor
+    float ys = max(y, 1e-4);
+    float xw = uv.x / ys;
+    float zline = abs(fract(0.45 / ys - t * (1.5 + 3.0 * u_energy)) - 0.5);
+    float xline = abs(fract(xw * 0.28) - 0.5);
+    float gw = fwidth(0.45 / ys) + fwidth(xw * 0.28) + 1e-4;
+    // thin neon lines (sharp falloff, fwidth-antialiased near the horizon)
+    float az = 1.0 - 2.0 * zline, ax = 1.0 - 2.0 * xline;
+    float aa = clamp(0.5 + gw * 60.0, 1.5, 14.0);
+    float grid = pow(max(az, 0.0), aa) + pow(max(ax, 0.0), aa);
+    float floorMask = step(0.0, y);
+    float fade = exp(-max(y, 0.0) * 2.4) * floorMask;
+    vec3 gc = mix(vec3(0.10, 0.9, 0.9), vec3(0.9, 0.15, 0.7),
+                  0.5 + 0.5 * sin(xw * 0.15 + t * 0.4));
+    col += grid * fade * gc * (0.35 + 0.5 * u_energy + 0.6 * pulse) * 0.7;
+    // haze band at the horizon
+    float haze = exp(-max(y, 0.0) * 6.0) * (0.35 + 0.5 * fbm(vec2(uv.x * 3.0 + t * 0.15, y * 4.0)));
+    col += haze * vec3(0.5, 0.25, 0.8) * (0.25 + 0.6 * bass) * floorMask;
+
+    // drifting smoke in the beam zone
+    float smoke = fbm(vec2(uv.x * 1.4 + t * 0.06, uv.y * 2.0 - t * 0.04));
+    col += smoke * vec3(0.10, 0.06, 0.16) * 0.35 * smoothstep(horizon, 0.6, uv.y);
+    // beat strobe
+    col += pulse * 0.10;
+    col = 1.0 - exp(-max(col, vec3(0.0)) * 1.25);  // filmic rolloff: glows keep hue
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_GLYPH = (
+    FRAG_HEAD
+    + """
+float neon(vec2 p, float r, float w) {
+    return w / (abs(length(p) - r) + w);
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+    vec3 col = vec3(0.02, 0.012, 0.035);
+    // vignette haze
+    col += vec3(0.05, 0.02, 0.08) * (1.0 - length(uv) * 0.7);
+    float glow = 0.45 + 0.75 * u_energy + 1.1 * pulse;
+    float hue = mix(0.52, 0.85, 0.5 + 0.5 * sin(u_hue * 6.2831));  // cyan<->magenta band
+    vec3 cA = hsv2rgb(vec3(hue, 0.85, 1.0));
+    vec3 cB = hsv2rgb(vec3(fract(hue + 0.32), 0.85, 1.0));
+    float pop = 1.0 + 0.10 * pulse + 0.04 * bass * sin(t * 7.0);
+    vec2 p = uv / pop;
+    float a = atan(p.y, p.x);
+
+    // outer dashed ring
+    float dash = step(0.55, fract(a * 5.73 + t * 0.25));  // 36 dashes
+    col += neon(p, 0.44, 0.004) * dash * cA * glow;
+    // thin double rings
+    col += neon(p, 0.40, 0.0025) * cB * glow * 0.8;
+    col += neon(p, 0.385, 0.0025) * cB * glow * 0.8;
+    // tick ring
+    float ticks = step(0.72, fract(a * 11.46 - t * 0.5));  // 72 ticks
+    float tickBand = smoothstep(0.012, 0.0, abs(length(p) - 0.32));
+    col += tickBand * ticks * cA * glow;
+    // hexagram (two counter-rotating triangles)
+    for (int i = 0; i < 2; i++) {
+        float fi = float(i);
+        float rot = t * (0.18 + 0.3 * fi) * (1.0 + 2.0 * u_high) + fi * 1.0472;
+        float tri = 9.9;
+        for (int s = 0; s < 3; s++) {
+            float aa = rot + 6.2831 * float(s) / 3.0;
+            vec2 v0 = 0.26 * vec2(cos(aa), sin(aa));
+            vec2 v1 = 0.26 * vec2(cos(aa + 2.0944), sin(aa + 2.0944));
+            vec2 ba = v1 - v0, pa = p - v0;
+            float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+            tri = min(tri, length(pa - ba * h));
+        }
+        col += (0.006 / (tri + 0.006)) * mix(cA, cB, fi) * glow;
+    }
+    // inner rune squares
+    float squares = step(0.6, fract(a * 1.910 + t * 0.8)) * smoothstep(0.03, 0.0, abs(length(p) - 0.16));
+    col += squares * cB * glow;
+    // core
+    float core = 0.02 + 0.045 * pulse;
+    col += cA * (0.06 / (length(p) + 0.06)) * (0.5 + 1.6 * pulse);
+    col += vec3(1.0) * smoothstep(core, core * 0.4, length(p)) * (0.6 + 0.8 * pulse);
+    // shockwave riding the pulse decay
+    float ringR = mix(0.75, 0.10, clamp(pulse, 0.0, 1.0));
+    col += neon(p, ringR, 0.010) * cB * pulse * 0.8;
+    // rising sparks
+    vec2 sp = uv * 2.2 + vec2(0.0, -t * 0.8);
+    vec2 sc = floor(sp);
+    float sr = hash(sc + 5.0);
+    vec2 sm = fract(sp) - 0.5;
+    col += step(0.90, sr) * smoothstep(0.06, 0.0, length(sm))
+         * (0.3 + 0.7 * sin(fract(t + sr) * 6.2831)) * cA * 0.8;
+    // high-frequency flicker
+    col *= 0.92 + 0.14 * u_high * sin(t * 37.0);
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_VHS = (
+    FRAG_HEAD
+    + """
+float smiley(vec2 uv) {
+    // neon outline smiley: head ring, dot eyes, big D grin (peak-normalized)
+    float g = 0.020 / (abs(length(uv) - 0.30) + 0.014);
+    g += 0.010 / (abs(length(uv - vec2(-0.11, 0.09)) - 0.035) + 0.014)
+       + 0.010 / (abs(length(uv - vec2(0.11, 0.09)) - 0.035) + 0.014);
+    float grin = 0.010 / (abs(length((uv - vec2(0.0, -0.02)) * vec2(1.0, 0.85)) - 0.16) + 0.014);
+    g += grin * step(uv.y, -0.02);  // keep lower arc -> D-shaped smile
+    return g;
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+
+    // horizontal tearing on beat: row-quantized x-shifts
+    float row = floor(uv.y * 46.0);
+    float rq = floor(t * 9.0);
+    float tearR = hash(vec2(row, rq));
+    float tear = step(0.93, tearR) * (hash(vec2(row + 3.0, rq)) - 0.5);
+    float shift = tear * (0.10 + 0.35 * pulse + 0.10 * bass);
+    vec2 u2 = uv + vec2(shift, 0.0);
+
+    // chromatic-split content sampling
+    float ab = 0.004 + 0.012 * u_high + 0.010 * pulse;
+    float gR = smiley(u2 + vec2(ab, 0.0));
+    float gG = smiley(u2);
+    float gB = smiley(u2 - vec2(ab, 0.0));
+    vec3 col = vec3(0.025, 0.015, 0.04);
+    col += vec3(gR, gG, gB) * vec3(1.0, 0.98, 0.55) * (0.45 + 0.5 * u_energy);
+
+    // dim scrolling checker underlay
+    float ck = mod(floor(u2.x * 7.0 + t * 0.8) + floor(u2.y * 7.0 + t * 0.35), 2.0);
+    col += ck * vec3(0.045, 0.03, 0.06) * (0.5 + bass);
+
+    // tape static
+    float stat = hash(floor((u2 + t) * vec2(240.0, 190.0)));
+    col += stat * 0.06 * (1.0 + 3.0 * u_high);
+    // tracking bands rolling vertically
+    float roll = fract(uv.y * 0.5 + t * 0.12);
+    col += smoothstep(0.06, 0.0, abs(roll - 0.5) - 0.02) * 0.05;
+
+    // scanlines + vignette
+    col *= 0.72 + 0.28 * sin(uv.y * 480.0);
+    col *= 1.05 - 0.5 * dot(uv, uv) * 0.55;
+    // camcorder UI: corner brackets + blinking REC dot
+    vec2 e = abs(uv) - vec2(u_aspect * 0.5 - 0.045, 0.5 - 0.045);
+    float bracket = step(0.0, max(e.x, e.y))
+                  * (smoothstep(0.018, 0.0, abs(e.x)) + smoothstep(0.018, 0.0, abs(e.y)));
+    col += clamp(bracket, 0.0, 1.0) * 0.5;
+    vec2 rec = uv - vec2(u_aspect * 0.5 - 0.10, 0.5 - 0.075);
+    col += vec3(1.0, 0.10, 0.12) * smoothstep(0.028, 0.010, length(rec))
+         * step(0.5, fract(t * 0.8));
+    col += pulse * 0.10;
+    col = 1.0 - exp(-max(col, vec3(0.0)) * 1.5);  // neon rolloff, no white blobs
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+class LaserCage(ShaderScene):
+    name = "lasers"
+    frag_src = FRAG_LASERS
+
+
+class ChuuniGlyph(ShaderScene):
+    name = "glyph"
+    frag_src = FRAG_GLYPH
+
+
+class VhsHaunt(ShaderScene):
+    name = "vhs"
+    frag_src = FRAG_VHS
+
+
 class SakuraDrift(ShaderScene):
     name = "sakura"
     frag_src = FRAG_SAKURA
@@ -1082,4 +1293,5 @@ class SynthwaveSunset(ShaderScene):
 
 SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava,
                    SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset,
-                   NekoCute, HeartsDrift, RainbowPastel, BobaKawaii]
+                   NekoCute, HeartsDrift, RainbowPastel, BobaKawaii,
+                   LaserCage, ChuuniGlyph, VhsHaunt]
