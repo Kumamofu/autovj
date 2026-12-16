@@ -15,11 +15,13 @@ or a system-audio loopback and it just VJs.
   band energies, RMS with auto gain, spectral centroid, spectral flux.
 - **Beat detection** — adaptive median threshold on spectral flux with a
   refractory gate, plus a running BPM estimate (median inter-onset).
-- **13 scenes** — mirrored spectrum bars, a circular oscilloscope, pulsing
+- **16 scenes** — mirrored spectrum bars, a circular oscilloscope, pulsing
   rings, an orbiting kaleidoscope, aurora/caustics/cloudscape/lava,
-  sakura drift, soap bubbles, gearworks, a synthwave sunset, and **neko** —
-  a reactive cute-cat (blinks on a timer, pupils dilate on the beat, ears
-  twitch with treble, paw-print backdrop, sparkles on energy).
+  sakura drift, soap bubbles, gearworks, a synthwave sunset, and a kawaii
+  set: **neko** (reactive cute-cat — blinks on a timer, pupils dilate on the
+  beat, ears twitch with treble), **hearts** (drifting candy-heart field),
+  **rainbow** (pastel arc with puffy clouds), **boba** (smiling bubble-tea
+  cup with pearls that bounce on the beat), plus sparkles on energy.
   Scenes auto-switch every N beats (or on `Space`), colors ride the
   spectral centroid through selectable palettes, and every onset fires a
   global pulse that pumps size/brightness everywhere.

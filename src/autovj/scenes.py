@@ -814,6 +814,252 @@ class NekoCute(ShaderScene):
     frag_src = FRAG_NEKO
 
 
+FRAG_HEARTS = (
+    FRAG_HEAD
+    + """
+float heart_f(vec2 p) {
+    // implicit heart (x^2+y^2-1)^3 - x^2 y^3: lobes up, tip down.
+    // manual cube: pow() with a negative base is UB in GLSL (seam artifacts).
+    float b = p.x * p.x + p.y * p.y - 1.0;
+    return b * b * b - p.x * p.x * p.y * p.y * p.y;
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+
+    // ---------- pastel gradient sky (locked candy pastels, no mud) ----------
+    vec3 bg = mix(vec3(1.0, 0.87, 0.92), vec3(0.80, 0.91, 1.0), pow(v_uv.y, 0.8));
+    bg = mix(bg, hsv2rgb(vec3(u_hue, 0.30 * u_sat, 0.98)), 0.15);
+    bg += 0.04 * vec3(1.0, 0.7, 0.85) * sin(uv.y * 2.5 - t * 0.6);
+
+    // ---------- drifting heart field (brick grid) ----------
+    vec2 gp = uv * 3.4 + vec2(0.0, t * (0.18 + 0.5 * u_energy));
+    gp.x += 0.5 * mod(floor(gp.y), 2.0);
+    vec2 cell = floor(gp), q = fract(gp) - 0.5;
+    float r = hash(cell);
+    float rot = (r - 0.5) * 0.7 + 0.22 * sin(t * (1.2 + r) + r * 20.0);
+    float sw = 0.10 * bass * sin(t * 5.0 + r * 12.0);
+    q = mat2(cos(rot + sw), -sin(rot + sw), sin(rot + sw), cos(rot + sw)) * q;
+    float s = 0.30 + 0.14 * r + 0.16 * pulse * (0.4 + 0.6 * r);
+    float f = heart_f(q / max(s, 0.02));
+    float w = fwidth(f) + 1e-4;
+    float hm = 1.0 - smoothstep(-w, w, f);
+    // two-tone candy hearts: locked pink/cherry + cream (palette only tints bg)
+    vec3 hcol = (r < 0.55)
+        ? hsv2rgb(vec3(0.92 + 0.05 * r, 0.52 + 0.22 * r, 0.98))
+        : vec3(1.0, 0.93, 0.88);
+    vec3 col = mix(bg, hcol, hm);
+    // white glint dot on each lobe
+    float glint = smoothstep(0.045, 0.0, length((q - vec2(-0.075, 0.10) * s)) / max(s, 0.02) - 0.16);
+    col = mix(col, vec3(1.0), glint * hm * 0.85);
+
+    // ---------- sparkle stars on energy ----------
+    vec2 sp = uv * 2.1 + vec2(0.35, -0.2) + vec2(t * 0.07, -t * 0.45);
+    vec2 sc = floor(sp);
+    float sr = hash(sc + 31.0);
+    vec2 sm = fract(sp) - 0.5;
+    float twk = sin(fract(t * 0.7 + sr) * 3.1416);
+    float d4 = abs(sm.x) + abs(sm.y);
+    float star = step(0.86, sr) * twk * smoothstep(0.10 + 0.3 * twk, 0.0, d4)
+               * (0.3 + 0.9 * u_energy);
+    col += star * vec3(1.0, 0.92, 0.65);
+
+    // beat bloom from center
+    col += pulse * 0.06 * hsv2rgb(vec3(u_hue, 0.5, 1.0));
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_RAINBOW = (
+    FRAG_HEAD
+    + """
+float puff(vec2 p) {
+    // fluffy cloud silhouette: a few merged circles
+    float d = length(p - vec2(-0.52, -0.02)) - 0.34;
+    d = min(d, length(p - vec2(-0.08, 0.16)) - 0.42);
+    d = min(d, length(p - vec2(0.40, 0.00)) - 0.34);
+    d = min(d, length(p - vec2(0.05, -0.16)) - 0.30);
+    return d;
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse;
+    // pastel sky: cream near horizon, powder blue up top
+    vec3 col = mix(vec3(1.0, 0.93, 0.88), vec3(0.72, 0.87, 1.0), pow(v_uv.y, 0.9));
+
+    // ---------- rainbow arc (locked ROYG-BIV hues; palette drives sat only) ----------
+    vec2 c = vec2(0.0, -0.72 - 0.06 * u_bass);
+    float r = length(uv - c) * (1.0 + 0.015 * sin(atan(uv.y - c.y, uv.x) * 6.0 + t * 0.8)
+                                * (0.4 + u_bass));
+    float inner = 0.78, outer = 1.22 + 0.05 * pulse;
+    float bandm = smoothstep(0.03, 0.0, abs(r - (inner + outer) * 0.5) - (outer - inner) * 0.5);
+    float k = clamp((r - inner) / (outer - inner), 0.0, 1.0);  // 0=violet(inner) 1=red(outer)
+    // ROYGBIV mapping: red outer, violet inner (locked hues)
+    float h = (1.0 - k) * 0.78;
+    vec3 rcol = hsv2rgb(vec3(h, 0.55 * max(u_sat, 0.55), 1.0));
+    col = mix(col, rcol, bandm);
+
+    // shine sweep across the arc
+    float ang = atan(uv.y - c.y, uv.x);
+    float sweep = smoothstep(0.5, 0.0, abs(fract(ang * 0.159 - t * 0.08) - 0.5) * 2.0);
+    col = mix(col, vec3(1.0), bandm * sweep * (0.25 + 0.45 * u_high + 0.5 * pulse));
+
+    // ---------- clouds at the arc feet ----------
+    float puffScale = 1.0 + 0.10 * pulse;
+    float c1 = puff((uv - vec2(-1.02, -0.52)) / puffScale);
+    float c2 = puff((vec2(1.0, 1.0) * (uv - vec2(1.02, -0.52))) / puffScale);
+    float cmask = max(smoothstep(0.03, -0.03, c1), smoothstep(0.03, -0.03, c2));
+    float cshade = max(smoothstep(0.10, -0.10, c1), smoothstep(0.10, -0.10, c2));
+    col = mix(col, vec3(0.93, 0.93, 0.98), cshade);  // soft shadow halo
+    col = mix(col, vec3(1.0), cmask);                // bright white puffs
+    // small drifting puffs in the sky
+    vec2 dp = vec2(uv.x * 1.4 - t * 0.05, uv.y * 2.6);
+    vec2 dcell = floor(dp);
+    float dr = hash(dcell + 7.0);
+    vec2 dq = fract(dp) - 0.5;
+    float small = smoothstep(0.05, 0.0, puff(dq * 3.4) + 0.55) * step(0.62, dr);
+    col = mix(col, vec3(1.0), small * 0.85);
+
+    // sparkles
+    vec2 sp = uv * 3.2 + vec2(0.0, -t * 0.5);
+    vec2 sc = floor(sp);
+    float sr = hash(sc + 3.0);
+    vec2 sm = fract(sp) - 0.5;
+    float star = step(0.90, sr) * sin(fract(t * 0.9 + sr) * 3.1416)
+               * smoothstep(0.12, 0.0, length(sm)) * (0.4 + u_energy);
+    col += star * vec3(1.0, 0.95, 0.7);
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+FRAG_BOBA = (
+    FRAG_HEAD
+    + """
+float sdC(vec2 p, float r) { return length(p) - r; }
+float sdRoundRect(vec2 p, vec2 b, float r) {
+    vec2 d = abs(p) - b + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+float pearl(vec2 p, vec2 c, float r) {
+    return sdC(p - c, r);
+}
+void main() {
+    vec2 uv = (v_uv - 0.5) * vec2(u_aspect, 1.0);
+    float t = u_time, pulse = u_pulse, bass = u_bass;
+
+    // ---------- pastel polka-dot backdrop ----------
+    vec3 col = mix(vec3(1.0, 0.95, 0.90), hsv2rgb(vec3(u_hue + 0.45, 0.18 * u_sat, 1.0)), v_uv.y);
+    vec2 gp = uv * 3.0 + vec2(0.12 * sin(t * 0.3), t * 0.04);
+    gp.x += 0.5 * mod(floor(gp.y), 2.0);
+    float dr = hash(floor(gp) + 11.0);
+    float dotm = smoothstep(0.16, 0.12, length(fract(gp) - 0.5)) * step(0.5, dr) * 0.35;
+    col = mix(col, hsv2rgb(vec3(u_hue, 0.35 * u_sat, 0.98)), dotm);
+
+    // ---------- cup (tapered rounded rect, scaled to fit frame) ----------
+    vec2 p = (uv - vec2(0.0, 0.02 * sin(t * 1.4) + 0.03 * pulse)) * 1.7;
+    float taper = mix(0.80, 1.0, smoothstep(-0.55, 0.45, p.y));
+    vec2 pt = vec2(p.x / taper, p.y);
+    float cup = sdRoundRect(pt, vec2(0.34, 0.52), 0.07);
+    float cupIn = smoothstep(0.005, -0.005, cup);
+    // drink surface well below the face, bobs with bass
+    float surf = -0.22 + 0.05 * sin(t * 1.8) * bass;
+    // ---------- milk tea fill (milk top / tea bottom) ----------
+    vec3 tea = vec3(0.74, 0.50, 0.32);   // locked milk-tea caramel
+    vec3 milk = vec3(1.0, 0.97, 0.90);   // milk cap on top
+    vec3 drink = mix(tea, milk, smoothstep(surf - 0.05, surf + 0.05, p.y));
+    // boba pearls bouncing on the beat, pooled in the tea
+    float pearls = 9.9;
+    for (int i = 0; i < 12; i++) {
+        float fi = float(i);
+        float px = -0.27 + 0.05 * fi + 0.02 * sin(fi * 12.0);
+        float seed = fract(sin(fi * 91.7) * 43758.5);
+        float bounce = abs(sin(t * (3.0 + 2.0 * seed) + fi)) * pulse * (0.04 + 0.07 * seed);
+        vec2 pc = vec2(px, -0.46 + 0.06 * fract(fi * 0.37) + bounce - 0.02 * bass * sin(fi));
+        pearls = min(pearls, pearl(pt, pc, 0.052 + 0.010 * seed));
+    }
+    float pearlM = smoothstep(0.004, -0.004, pearls) * step(p.y, surf + 0.02) * cupIn;
+    vec3 dcol = mix(drink, vec3(0.20, 0.11, 0.10), pearlM);
+    // pearl shine
+    float pshine = smoothstep(0.004, -0.004, pearls + 0.030) * step(p.y, surf + 0.02) * cupIn;
+    dcol = mix(dcol, vec3(0.52, 0.38, 0.34), pshine * 0.6);
+    col = mix(col, dcol, cupIn);
+    // cup outline + left-side plastic highlight
+    float outline = smoothstep(0.016, 0.006, abs(cup));
+    col = mix(col, vec3(0.55, 0.38, 0.32), outline);
+    float hi = smoothstep(0.045, 0.0, abs(pt.x + 0.24)) * cupIn * step(p.y, 0.30);
+    col = mix(col, vec3(1.0), hi * 0.28);
+
+    // ---------- dome lid + rim (only above the cup mouth) ----------
+    float lid = max(sdC((p - vec2(0.0, 0.50)) * vec2(0.94, 2.6), 0.34), 0.42 - p.y);
+    float rim = sdRoundRect(p - vec2(0.0, 0.44), vec2(0.375, 0.035), 0.028);
+    float lidM = max(smoothstep(0.005, -0.005, lid), smoothstep(0.005, -0.005, rim));
+    col = mix(col, hsv2rgb(vec3(u_hue, 0.40 * u_sat, 1.0)), lidM);
+
+    // ---------- straw (striped pink), kept clear of the face ----------
+    float straw = sdSeg(p, vec2(0.17, -0.12), vec2(0.42, 0.86));
+    float strawM = smoothstep(0.046, 0.040, straw);
+    float along = dot(p - vec2(0.17, -0.12), normalize(vec2(0.25, 0.98)));
+    float stripe = step(0.5, fract(along * 7.0 - t * (0.6 + 1.6 * u_energy)));
+    vec3 strawCol = mix(vec3(1.0, 0.55, 0.68), vec3(1.0, 0.92, 0.95), stripe);
+    col = mix(col, strawCol, strawM);
+
+    // ---------- kawaii face on the milk band ----------
+    // happy closed eyes: upper arc of a ring (n-shape)
+    float eye = 9.9;
+    for (int i = 0; i < 2; i++) {
+        float sx = (i == 0) ? -0.15 : 0.15;
+        float e = abs(sdC(p - vec2(sx, 0.02), 0.055)) - 0.010;
+        eye = min(eye, e + max(-(p.y - 0.02), 0.0) * 3.0);
+    }
+    float eyeM = smoothstep(0.008, -0.008, eye) * cupIn;
+    col = mix(col, vec3(0.30, 0.18, 0.16), eyeM);
+    // open smile (upper half of an ellipse)
+    float mouth = sdC((p - vec2(0.0, -0.07)) * vec2(1.0, 1.5), 0.048);
+    float mouthM = smoothstep(0.005, -0.005, mouth) * step(-0.07, p.y) * cupIn;
+    col = mix(col, vec3(0.30, 0.18, 0.16), mouthM);
+    // blush
+    float blush = smoothstep(0.05, 0.0, length((p - vec2(-0.25, 0.0)) * vec2(1.0, 0.62)))
+                + smoothstep(0.05, 0.0, length((p - vec2(0.25, 0.0)) * vec2(1.0, 0.62)));
+    col = mix(col, vec3(1.0, 0.55, 0.62), clamp(blush, 0.0, 1.0) * 0.4 * cupIn);
+
+    // ---------- sparkles + hearts floating up ----------
+    vec2 sp = uv * 2.6 + vec2(0.0, -t * 0.55);
+    vec2 sc = floor(sp);
+    float sr = hash(sc + 17.0);
+    vec2 sm = fract(sp) - 0.5;
+    float star = step(0.87, sr) * sin(fract(t * 0.8 + sr) * 3.1416)
+               * smoothstep(0.11, 0.0, abs(sm.x) + abs(sm.y)) * (0.4 + u_energy);
+    col += star * vec3(1.0, 0.9, 0.7);
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+)
+
+
+class HeartsDrift(ShaderScene):
+    name = "hearts"
+    frag_src = FRAG_HEARTS
+
+
+class RainbowPastel(ShaderScene):
+    name = "rainbow"
+    frag_src = FRAG_RAINBOW
+
+
+class BobaKawaii(ShaderScene):
+    name = "boba"
+    frag_src = FRAG_BOBA
+
+
 class SakuraDrift(ShaderScene):
     name = "sakura"
     frag_src = FRAG_SAKURA
@@ -836,4 +1082,4 @@ class SynthwaveSunset(ShaderScene):
 
 SCENES = SCENES + [Aurora, OceanCaustics, Cloudscape, MoltenLava,
                    SakuraDrift, SoapBubbles, Gearworks, SynthwaveSunset,
-                   NekoCute]
+                   NekoCute, HeartsDrift, RainbowPastel, BobaKawaii]
