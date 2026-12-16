@@ -40,6 +40,10 @@ class VJApp:
         self._fade_prev: Optional[Scene] = None
         self._fade_left = 0.0
         self._fade_req = False
+        self._jump_to: Optional[int] = None
+        self._scenes_cache: dict[str, list] = {}
+        self._mood_names: list[str] = []
+        self._mood_pos = 0
         self.running = True
         self._order = list(range(len(SCENES)))
         self._scene_idx = 0
@@ -71,6 +75,7 @@ class VJApp:
         self._scenes = [SC(  # noqa: N806
             self._ctx, *self._framebuffer_size()
         ) for SC in self.style.scene_classes()]
+        self._scenes_cache[self.style.name] = self._scenes
         # strobe overlay (beat flash), reused every frame
         self._strobe_prg = self._ctx.program(
             vertex_shader="""
@@ -117,6 +122,43 @@ class VJApp:
         for s in self._scenes:
             s.resize(self.width, self.height)
 
+    # ---- live style / scene switching -----------------------------------
+    def _build_scenes(self, style: StyleSpec) -> list:
+        """Instantiate a style's scene set once, then reuse the cache."""
+        cached = self._scenes_cache.get(style.name)
+        if cached is None:
+            cached = [SC(self._ctx, self.width, self.height)
+                      for SC in style.scene_classes()]
+            self._scenes_cache[style.name] = cached
+        return cached
+
+    def apply_style(self, style: StyleSpec) -> None:
+        """Hot-swap the whole look: scenes, palette, speed, cadence, strobe.
+
+        The outgoing scene crossfades into the first scene of the new style.
+        """
+        if self._scenes and self.fade > 0:
+            self._fade_prev = self._scenes[self._scene_idx % len(self._scenes)]
+            self._fade_left = self.fade
+        self.style = style
+        self.auto_scene_beats = style.cadence
+        self._scenes = self._build_scenes(style)
+        self._scene_idx = 0
+        self._last_switch = self.engine.beat_count
+        print(f"[autovj] style -> {style.summary()}")
+
+    def cycle_style(self) -> None:
+        """Jump to a completely different mood preset (Tab)."""
+        from .moods import MOODS, style_from_mood
+
+        if not self._mood_names:
+            self._mood_names = [n for n in MOODS if n != self.style.name]
+        if not self._mood_names:
+            return
+        self.apply_style(style_from_mood(
+            self._mood_names[self._mood_pos % len(self._mood_names)]))
+        self._mood_pos += 1
+
     def _on_key(self, _win, key, _sc, action, _mod) -> None:  # noqa: ANN001
         if action != glfw.PRESS and action != glfw.REPEAT:
             return
@@ -124,6 +166,10 @@ class VJApp:
             self.running = False
         elif key == glfw.KEY_SPACE:
             self._fade_req = True  # crossfade to next scene in the render loop
+        elif key == glfw.KEY_TAB:
+            self.cycle_style()
+        elif glfw.KEY_1 <= key <= glfw.KEY_9 and self._scenes:
+            self._jump_to = key - glfw.KEY_1
         elif key == glfw.KEY_C:
             self._palette_idx = (self._palette_idx + 1) % len(PALETTES)
         elif key == glfw.KEY_F:
@@ -204,6 +250,16 @@ class VJApp:
             f, b = self.engine.snapshot()
 
             n_scenes = len(self._scenes)
+            # direct scene jump (1-9): crossfade to scene N of the current set
+            if self._jump_to is not None:
+                target = self._jump_to % max(n_scenes, 1)
+                self._jump_to = None
+                if n_scenes and target != self._scene_idx % n_scenes:
+                    if self.fade > 0:
+                        self._fade_prev = self._scenes[self._scene_idx % n_scenes]
+                        self._fade_left = self.fade
+                    self._scene_idx = target
+                    self._last_switch = self.engine.beat_count
             # scene switch request (Space or beat cadence) -> start crossfade
             if self.auto_scene_beats and n_scenes and \
                     b.beats_since_scene - self._last_switch >= self.auto_scene_beats:

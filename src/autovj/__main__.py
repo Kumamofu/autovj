@@ -136,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         ndi_fps=args.ndi_fps,
         fade=args.fade,
     )
-    print("[autovj] space=next scene  c=palette  f=fullscreen  q/esc=quit")
+    print("[autovj] space=next scene  tab=next style  1-9=scene  "
+          "c=palette  f=fullscreen  q/esc=quit")
     app.run()
     return 0
 

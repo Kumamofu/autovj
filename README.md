@@ -73,7 +73,10 @@ autovj --ndi                     # also broadcast frames over NDI (see below)
 autovj --demo --selftest 400 --out out/   # headless render + beat-detection check
 ```
 
-Hotkeys: `Space` crossfade to next scene · `C` next palette · `F` fullscreen · `Q`/`Esc` quit.
+Hotkeys: `Space` crossfade to next scene · `1`–`9` jump straight to scene N ·
+`Tab` hot-swap to a completely different mood preset (scenes, palette, speed,
+cadence and strobe all change at once, crossfaded) · `C` next palette ·
+`F` fullscreen · `Q`/`Esc` quit.
 Scene switches (manual or beat-driven) crossfade over `--fade` seconds (default 0.6;
 `--fade 0` restores hard cuts).
 

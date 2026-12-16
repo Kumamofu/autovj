@@ -65,6 +65,22 @@ MOODS: dict[str, dict] = {
 }
 
 
+def style_from_mood(name: str) -> StyleSpec:
+    """Build a single-mood StyleSpec (used for live preset cycling)."""
+    m = MOODS[name]
+    return StyleSpec(
+        name=name,
+        scenes=list(m.get("scenes", [])),
+        hue=m.get("hue"),
+        sat=m.get("sat"),
+        speed=m.get("speed", 1.0),
+        cadence=m.get("cadence", 8),
+        strobe=m.get("strobe", 0.0),
+        description=f"preset {name}",
+        source="moods",
+    ).clamp()
+
+
 def _score(text: str, triggers: list[str]) -> float:
     s = 0.0
     for t in triggers:
